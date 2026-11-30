@@ -1183,7 +1183,7 @@ class _MoreHubScreen extends StatelessWidget {
                       key: const Key('more_check_updates'),
                       icon: Icons.system_update_outlined,
                       title: 'Check for Updates',
-                      subtitle: 'Verify SHA-256 checksum & install latest APK',
+                      subtitle: 'Check for the latest Town Treasure update',
                       onTap: onCheckUpdates,
                     ),
                     const Divider(height: 1),

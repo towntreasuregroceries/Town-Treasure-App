@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -28,9 +29,10 @@ typedef PdfRasterStreamProvider = Stream<RasterizedPdfPage> Function(
   double dpi,
 );
 
-/// Town Treasure Groceries branded in-app PDF viewer requiring zero external PDF apps.
-/// Features progressive high-DPI rasterization, pinch/double-tap zoom, paper format
-/// switching, thumbnail page strip, Android Print Spooler dispatch, and PDF sharing.
+/// Town Treasure Groceries branded in-app document viewer requiring zero external
+/// apps. Features continuous multi-page vertical layout inside a free 2D
+/// pinch-zoom & finger-panning canvas (0.75x - 5.0x), double-tap zoom, paper
+/// format switching, thumbnail page strip, printing, and sharing.
 class BrandedPdfViewerScreen extends StatefulWidget {
   const BrandedPdfViewerScreen({
     super.key,
@@ -58,13 +60,18 @@ class BrandedPdfViewerScreen extends StatefulWidget {
 }
 
 class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
+  static const double _pageTopPad = 16.0;
+  static const double _pageGap = 16.0;
+
   late PrintPaperFormat _paperFormat;
   late final PrintService _printService;
-  final PageController _pageController = PageController();
   final TransformationController _zoomController = TransformationController();
 
   Uint8List? _pdfBytes;
   final List<RasterizedPdfPage> _pages = [];
+  List<double> _pageTopOffsets = const [];
+  double _lastViewportWidth = 360.0;
+  double _lastViewportHeight = 560.0;
   bool _loading = true;
   bool _streaming = false;
   bool _actionBusy = false;
@@ -79,23 +86,41 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
     super.initState();
     _paperFormat = widget.initialPaperFormat;
     _printService = widget.printService ?? PrintService();
-    _zoomController.addListener(_onZoomChanged);
+    _zoomController.addListener(_onTransformChanged);
     _loadDocument();
   }
 
   @override
   void dispose() {
     _loadEpoch++;
-    _zoomController.removeListener(_onZoomChanged);
+    _zoomController.removeListener(_onTransformChanged);
     _zoomController.dispose();
-    _pageController.dispose();
     super.dispose();
   }
 
-  void _onZoomChanged() {
-    final scale = _zoomController.value.getMaxScaleOnAxis();
-    if ((scale - _currentScale).abs() > 0.02 && mounted) {
-      setState(() => _currentScale = scale);
+  void _onTransformChanged() {
+    final m = _zoomController.value;
+    final scale = m.getMaxScaleOnAxis();
+    final ty = m.storage[13];
+
+    var nextPage = _currentPage;
+    if (_pageTopOffsets.length > 1 && scale > 0.1) {
+      final viewportFocusY = (-ty + _lastViewportHeight * 0.35) / scale;
+      for (var i = _pageTopOffsets.length - 1; i >= 0; i--) {
+        if (viewportFocusY >= _pageTopOffsets[i] - 12) {
+          nextPage = i;
+          break;
+        }
+      }
+    }
+
+    final scaleChanged = (scale - _currentScale).abs() > 0.02;
+    final pageChanged = nextPage != _currentPage;
+    if ((scaleChanged || pageChanged) && mounted) {
+      setState(() {
+        _currentScale = scale;
+        _currentPage = nextPage;
+      });
     }
   }
 
@@ -106,6 +131,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
       _streaming = true;
       _error = null;
       _pages.clear();
+      _pageTopOffsets = const [];
       _pdfBytes = null;
       _currentPage = 0;
     });
@@ -136,7 +162,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
         _loading = false;
         _streaming = false;
         if (_pages.isEmpty) {
-          _error = 'PDF rendered 0 pages.';
+          _error = 'Document rendered 0 pages.';
         }
       });
     } catch (e) {
@@ -146,7 +172,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
         _streaming = false;
         _error = UserFriendlyError.format(
           e,
-          fallback: 'Could not render PDF preview inside the app.',
+          fallback: 'Could not open document preview right now.',
         );
       });
     }
@@ -174,24 +200,31 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
   }
 
   void _setZoomScale(double targetScale, {Offset? focalPoint}) {
-    final clamped = targetScale.clamp(1.0, 4.0);
-    if ((clamped - 1.0).abs() < 0.05) {
+    final clamped = targetScale.clamp(0.75, 5.0);
+    if ((clamped - 1.0).abs() < 0.04) {
       _resetZoom();
       return;
     }
-    if (focalPoint != null) {
-      final dx = -focalPoint.dx * (clamped - 1.0);
-      final dy = -focalPoint.dy * (clamped - 1.0);
-      _zoomController.value = Matrix4.translationValues(dx, dy, 0)
-        ..scaleByDouble(clamped, clamped, 1.0, 1.0);
-    } else {
-      _zoomController.value =
-          Matrix4.diagonal3Values(clamped, clamped, 1.0);
-    }
+
+    final current = _zoomController.value;
+    final curScale = current.getMaxScaleOnAxis();
+    final curTx = current.storage[12];
+    final curTy = current.storage[13];
+
+    final focal = focalPoint ??
+        Offset(_lastViewportWidth * 0.5, _lastViewportHeight * 0.45);
+    // Keep the exact document point under the user's fingers anchored in place
+    final sceneX = (focal.dx - curTx) / curScale;
+    final sceneY = (focal.dy - curTy) / curScale;
+    final nextTx = focal.dx - sceneX * clamped;
+    final nextTy = focal.dy - sceneY * clamped;
+
+    _zoomController.value = Matrix4.translationValues(nextTx, nextTy, 0)
+      ..scaleByDouble(clamped, clamped, 1.0, 1.0);
   }
 
   void _handleDoubleTap() {
-    if (_currentScale > 1.2) {
+    if (_currentScale > 1.25) {
       _resetZoom();
     } else {
       _setZoomScale(2.2, focalPoint: _doubleTapLocalPos);
@@ -200,12 +233,14 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
 
   void _jumpToPage(int index) {
     if (index < 0 || index >= _pages.length) return;
-    _resetZoom();
-    _pageController.animateToPage(
-      index,
-      duration: AppMotion.fast,
-      curve: AppMotion.standardCurve,
-    );
+    final targetTop =
+        index < _pageTopOffsets.length ? _pageTopOffsets[index] : 0.0;
+    final targetY = math.max(0.0, targetTop - 12.0);
+    _zoomController.value = Matrix4.translationValues(0.0, -targetY, 0.0);
+    setState(() {
+      _currentPage = index;
+      _currentScale = 1.0;
+    });
   }
 
   Future<void> _handleSystemPrint() async {
@@ -240,7 +275,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
       );
     } catch (e) {
       _showSnack(
-        UserFriendlyError.format(e, fallback: 'Could not share PDF.'),
+        UserFriendlyError.format(e, fallback: 'Could not share document.'),
         isError: true,
       );
     } finally {
@@ -264,7 +299,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
     final availableFormats = widget.supportsThermalRoll
         ? PrintPaperFormat.values
         : const [PrintPaperFormat.a4, PrintPaperFormat.letter];
-    final isZoomed = _currentScale > 1.05;
+    final isZoomed = (_currentScale - 1.0).abs() > 0.05;
 
     return Scaffold(
       backgroundColor: AppTheme.surfaceSage,
@@ -414,7 +449,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
                   ),
                   child: Text(
                     _pages.isEmpty
-                        ? (_loading ? 'Rendering PDF...' : '0 pages')
+                        ? (_loading ? 'Opening document...' : '0 pages')
                         : 'Page ${_currentPage + 1} of ${_pages.length}${_streaming ? '+' : ''}',
                     key: const Key('lbl_viewer_page_counter'),
                     style: const TextStyle(
@@ -436,7 +471,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
                 IconButton(
                   tooltip: 'Zoom out',
                   visualDensity: VisualDensity.compact,
-                  onPressed: _currentScale > 1.05
+                  onPressed: _currentScale > 0.8
                       ? () => _setZoomScale(_currentScale - 0.5)
                       : null,
                   icon: const Icon(Icons.zoom_out, size: 20),
@@ -463,7 +498,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
                 IconButton(
                   tooltip: 'Zoom in',
                   visualDensity: VisualDensity.compact,
-                  onPressed: _currentScale < 3.9
+                  onPressed: _currentScale < 4.9
                       ? () => _setZoomScale(_currentScale + 0.5)
                       : null,
                   icon: const Icon(Icons.zoom_in, size: 20),
@@ -472,9 +507,9 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
             ),
           ),
 
-          // Main interactive paper viewport
+          // Main interactive free-pan & pinch-zoom paper canvas
           Expanded(
-            child: _buildViewport(isZoomed),
+            child: _buildViewport(),
           ),
 
           // Multi-page thumbnail strip
@@ -554,7 +589,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
     );
   }
 
-  Widget _buildViewport(bool isZoomed) {
+  Widget _buildViewport() {
     if (_loading && _pages.isEmpty) {
       return const Center(
         child: Column(
@@ -604,94 +639,121 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
       );
     }
 
-    return Stack(
-      children: [
-        PageView.builder(
-          controller: _pageController,
-          physics: isZoomed
-              ? const NeverScrollableScrollPhysics()
-              : const PageScrollPhysics(),
-          onPageChanged: (idx) {
-            _resetZoom();
-            setState(() => _currentPage = idx);
-          },
-          itemCount: _pages.length,
-          itemBuilder: (context, index) {
-            final page = _pages[index];
-            return GestureDetector(
-              onDoubleTapDown: (details) =>
-                  _doubleTapLocalPos = details.localPosition,
-              onDoubleTap: _handleDoubleTap,
-              child: InteractiveViewer(
-                transformationController: _zoomController,
-                minScale: 1.0,
-                maxScale: 4.0,
-                panEnabled: isZoomed,
-                child: Center(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: _paperFormat.isThermalRoll ? 360 : 620,
-                      ),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: AppTheme.borderSubtle),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.12),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final vw = constraints.maxWidth > 0 ? constraints.maxWidth : 360.0;
+        final vh = constraints.maxHeight > 0 ? constraints.maxHeight : 560.0;
+        _lastViewportWidth = vw;
+        _lastViewportHeight = vh;
+
+        final maxCardWidth = _paperFormat.isThermalRoll ? 340.0 : 620.0;
+        final cardWidth = math.max(180.0, math.min(vw - 24.0, maxCardWidth));
+
+        // Precompute vertical offsets for each page so thumbnail jumps and
+        // live page-indicator tracking stay exact as the user pans freely.
+        final offsets = <double>[];
+        var cursorY = _pageTopPad;
+        final pageHeights = <double>[];
+        for (final p in _pages) {
+          offsets.add(cursorY);
+          final aspect = (p.width > 0 && p.height > 0)
+              ? (p.height / p.width)
+              : 1.414;
+          final h = (cardWidth * aspect).clamp(160.0, 2600.0);
+          pageHeights.add(h);
+          cursorY += h + _pageGap;
+        }
+        _pageTopOffsets = offsets;
+
+        final canvasWidth = math.max(vw, cardWidth + 24.0);
+        final canvasHeight = math.max(vh, cursorY + 24.0);
+
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onDoubleTapDown: (details) =>
+                    _doubleTapLocalPos = details.localPosition,
+                onDoubleTap: _handleDoubleTap,
+                child: InteractiveViewer(
+                  key: const Key('pdf_viewer_interactive_canvas'),
+                  transformationController: _zoomController,
+                  constrained: false,
+                  panEnabled: true,
+                  scaleEnabled: true,
+                  panAxis: PanAxis.free,
+                  minScale: 0.75,
+                  maxScale: 5.0,
+                  boundaryMargin: const EdgeInsets.symmetric(
+                    horizontal: 140,
+                    vertical: 200,
+                  ),
+                  child: SizedBox(
+                    width: canvasWidth,
+                    height: canvasHeight,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        const SizedBox(height: _pageTopPad),
+                        for (var i = 0; i < _pages.length; i++) ...[
+                          Container(
+                            width: cardWidth,
+                            height: pageHeights[i],
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: AppTheme.borderSubtle),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.12),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(5),
-                          child: Image.memory(
-                            page.pngBytes,
-                            fit: BoxFit.contain,
-                            gaplessPlayback: true,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(5),
+                              child: Image.memory(
+                                _pages[i].pngBytes,
+                                fit: BoxFit.contain,
+                                gaplessPlayback: true,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
+                          const SizedBox(height: _pageGap),
+                        ],
+                      ],
                     ),
                   ),
                 ),
               ),
-            );
-          },
-        ),
-        if (_pages.length > 1 && !isZoomed) ...[
-          if (_currentPage > 0)
-            Positioned(
-              left: 8,
-              top: 0,
-              bottom: 0,
-              child: Center(
-                child: IconButton.filledTonal(
-                  tooltip: 'Previous page',
-                  onPressed: () => _jumpToPage(_currentPage - 1),
-                  icon: const Icon(Icons.chevron_left),
-                ),
-              ),
             ),
-          if (_currentPage < _pages.length - 1)
-            Positioned(
-              right: 8,
-              top: 0,
-              bottom: 0,
-              child: Center(
-                child: IconButton.filledTonal(
-                  tooltip: 'Next page',
-                  onPressed: () => _jumpToPage(_currentPage + 1),
-                  icon: const Icon(Icons.chevron_right),
+            if (_pages.length > 1) ...[
+              if (_currentPage > 0)
+                Positioned(
+                  left: 8,
+                  bottom: 12,
+                  child: IconButton.filledTonal(
+                    tooltip: 'Previous page',
+                    onPressed: () => _jumpToPage(_currentPage - 1),
+                    icon: const Icon(Icons.keyboard_arrow_up),
+                  ),
                 ),
-              ),
-            ),
-        ],
-      ],
+              if (_currentPage < _pages.length - 1)
+                Positioned(
+                  right: 8,
+                  bottom: 12,
+                  child: IconButton.filledTonal(
+                    tooltip: 'Next page',
+                    onPressed: () => _jumpToPage(_currentPage + 1),
+                    icon: const Icon(Icons.keyboard_arrow_down),
+                  ),
+                ),
+            ],
+          ],
+        );
+      },
     );
   }
 }

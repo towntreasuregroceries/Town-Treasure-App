@@ -209,10 +209,17 @@ class _PersonalVaultScreenState extends State<PersonalVaultScreen> {
     }
     final picker = ImagePicker();
     final photo = await AppLockGuard.runWithoutRelock(
-      () => picker.pickImage(source: ImageSource.camera, imageQuality: 90),
+      () => picker.pickImage(
+        source: ImageSource.camera,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 85,
+      ),
     );
     if (photo == null) return const [];
-    return [await photo.readAsBytes()];
+    final raw = await photo.readAsBytes();
+    final compact = await PersonalVaultService.normalizePhotoPage(raw);
+    return [compact];
   }
 
   Future<List<Uint8List>> _pickGalleryPages() async {
@@ -221,12 +228,17 @@ class _PersonalVaultScreenState extends State<PersonalVaultScreen> {
     }
     final picker = ImagePicker();
     final photos = await AppLockGuard.runWithoutRelock(
-      () => picker.pickMultiImage(imageQuality: 90),
+      () => picker.pickMultiImage(
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 85,
+      ),
     );
     if (photos.isEmpty) return const [];
     final pages = <Uint8List>[];
     for (final p in photos) {
-      pages.add(await p.readAsBytes());
+      final raw = await p.readAsBytes();
+      pages.add(await PersonalVaultService.normalizePhotoPage(raw));
     }
     return pages;
   }

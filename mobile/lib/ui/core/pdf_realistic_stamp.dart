@@ -39,7 +39,7 @@ class PdfWetInkBlend extends pw.SingleChildWidget {
 }
 
 /// Computed human-imperfection stamp placement (angle, X/Y offset, ink pad
-/// saturation, and deterministic seed for organic border ink-skip gaps).
+/// saturation, and deterministic seed for organic oval border ink-skip gaps).
 class StampPlacementVariation {
   const StampPlacementVariation({
     required this.angleRad,
@@ -66,8 +66,6 @@ class StampPlacementVariation {
     final rng = math.Random(hash);
 
     if (isClientPod) {
-      // Subtle organic variation for camera-captured client stamps:
-      // -5.5 deg to +2.8 deg, gentle X/Y shift inside the acceptance zone.
       final deg = -5.5 + rng.nextDouble() * 8.3;
       final dx = -7.0 + rng.nextDouble() * 14.0;
       final dy = -4.0 + rng.nextDouble() * 9.0;
@@ -81,16 +79,14 @@ class StampPlacementVariation {
       );
     }
 
-    // Official Town Treasure stamp: 80% natural right-hand counter-clockwise
+    // Official Town Treasure oval stamp: 80% natural right-hand counter-clockwise
     // tilt (-9.2° to -2.6°), 20% subtle clockwise press (+1.8° to +4.8°).
     final deg = rng.nextDouble() < 0.80
         ? (-9.2 + rng.nextDouble() * 6.6)
         : (1.8 + rng.nextDouble() * 3.0);
-    // Natural hand offset across the signature block (-14pt..+10pt X, 0..+14pt Y)
-    final dx = -14.0 + rng.nextDouble() * 24.0;
-    final dy = rng.nextDouble() * 14.0;
-    // Slight ink-pad wetness variance (81%..90%)
-    final opacity = 0.81 + rng.nextDouble() * 0.09;
+    final dx = -12.0 + rng.nextDouble() * 20.0;
+    final dy = rng.nextDouble() * 10.0;
+    final opacity = 0.82 + rng.nextDouble() * 0.08;
 
     return StampPlacementVariation(
       angleRad: deg * math.pi / 180.0,
@@ -102,7 +98,6 @@ class StampPlacementVariation {
   }
 
   static int _stableHash(String input) {
-    // FNV-1a 32-bit hash (deterministic across Dart VM / AOT / Web runs)
     var h = 0x811c9dc5;
     for (var i = 0; i < input.length; i++) {
       h ^= input.codeUnitAt(i);
@@ -112,23 +107,18 @@ class StampPlacementVariation {
   }
 }
 
-/// Safaricom/enterprise-grade realistic wet-rubber-stamp renderer for all Town
-/// Treasure PDFs (Invoices, Statements, Branded Documents, and Price Lists).
+/// Realistic wet-ink oval rubber-stamp renderer for all Town Treasure PDFs
+/// (Invoices, Statements, Branded Documents, and Price Lists).
 ///
-/// Combines 5 physical realism techniques:
-/// 1. True PDF `Multiply` blend mode (`~81-90%` opacity) so underlying lines
-///    and handwritten signatures optically bleed through the stamp dye.
-/// 2. Double concentric seal frame drawn with organic broken-stroke dry-ink
-///    gaps so paper texture shows through the rubber border even in Multiply.
-/// 3. Authentic rubber-stamp pad dye pigments (Forest Ink `#1B5E3A` + Crimson
-///    Date-Stamper Ink `#B91C1C`).
-/// 4. Per-document randomized wrist angle, X/Y press position, and ink wetness
-///    seeded deterministically by document ID/reference.
-/// 5. Natural overlap across the handwritten signature block.
+/// Renders a classic royal-blue rubber-pad oval seal (`#1D3C8A`) with double
+/// concentric distressed oval outlines, crimson adjustable date-stamper
+/// (`#B91C1C`), handwritten signature blending naturally inside/across the
+/// oval, real PDF `Multiply` translucency, and deterministic per-document
+/// randomized wrist tilt and press offset.
 class PdfRealisticStamp {
   PdfRealisticStamp._();
 
-  static const PdfColor stampForestInk = PdfColor.fromInt(0xFF1B5E3A);
+  static const PdfColor stampBlueInk = PdfColor.fromInt(0xFF1D3C8A);
   static const PdfColor stampDateRedInk = PdfColor.fromInt(0xFFB91C1C);
   static const PdfColor sigLineSlate = PdfColor.fromInt(0xFF475569);
   static const PdfColor sigCaptionMuted = PdfColor.fromInt(0xFF64748B);
@@ -148,8 +138,8 @@ class PdfRealisticStamp {
     'DEC',
   ];
 
-  /// Formats `YYYY-MM-DD`, `DD/MM/YYYY`, or ISO strings into uppercase bank /
-  /// Safaricom rubber date-stamper format (e.g. `30 NOV 2026`).
+  /// Formats `YYYY-MM-DD`, `DD/MM/YYYY`, or ISO strings into uppercase
+  /// rubber date-stamper format (e.g. `30 NOV 2026`).
   static String formatRubberStampDate(String rawDate) {
     final trimmed = rawDate.trim();
     if (trimmed.isEmpty) return '';
@@ -178,9 +168,9 @@ class PdfRealisticStamp {
     return trimmed.toUpperCase();
   }
 
-  /// Renders Town Treasure's Safaricom-grade official wet rubber stamp
-  /// overlapping the Authorized Signatory block in real PDF `Multiply` mode
-  /// with natural per-document randomized placement & angle.
+  /// Renders Town Treasure's official blue-ink oval rubber stamp with red date
+  /// and handwritten signature inside/across the seal in true PDF `Multiply`
+  /// blend mode with deterministic per-document randomized placement.
   static pw.Widget buildOfficialAuthorizationBlock({
     required pw.MemoryImage? stampImage,
     required pw.MemoryImage? sigImage,
@@ -190,7 +180,7 @@ class PdfRealisticStamp {
     String footerLocationLine = 'NAIROBI, KENYA | TEL: 0708 567 696',
     bool showStamp = true,
     bool showSignature = true,
-    double width = 212,
+    double width = 224,
   }) {
     final formattedDate = formatRubberStampDate(dateText);
     final seed = placementSeed.trim().isNotEmpty
@@ -198,36 +188,84 @@ class PdfRealisticStamp {
         : '$statusLabel|$formattedDate|$footerLocationLine';
     final variation = StampPlacementVariation.fromSeed(seed);
 
-    final stampWidget = showStamp
-        ? PdfWetInkBlend(
-            opacity: variation.inkOpacity,
-            child: pw.Transform.rotate(
-              angle: variation.angleRad,
-              child: _buildDoubleBorderRubberSeal(
-                stampImage: stampImage,
-                statusLabel: statusLabel.trim().isNotEmpty
-                    ? statusLabel.trim().toUpperCase()
-                    : 'AUTHORIZED',
-                dateLabel: formattedDate,
-                footerLine: footerLocationLine,
-                width: width - 16,
-                grainSeed: variation.grainSeed,
-              ),
-            ),
-          )
-        : null;
+    if (!showStamp) {
+      return _buildSignatureOnlyBase(sigImage: sigImage, width: width);
+    }
 
-    if (!showSignature && stampWidget != null) {
+    final ovalStamp = PdfWetInkBlend(
+      opacity: variation.inkOpacity,
+      child: pw.Transform.rotate(
+        angle: variation.angleRad,
+        child: _buildDoubleOvalBlueRubberSeal(
+          stampImage: stampImage,
+          sigImage: showSignature ? sigImage : null,
+          statusLabel: statusLabel.trim().isNotEmpty
+              ? statusLabel.trim().toUpperCase()
+              : 'AUTHORIZED',
+          dateLabel: formattedDate,
+          footerLine: footerLocationLine,
+          width: width - 10,
+          grainSeed: variation.grainSeed,
+        ),
+      ),
+    );
+
+    if (!showSignature) {
       return pw.SizedBox(
         width: width,
         child: pw.Padding(
-          padding: const pw.EdgeInsets.symmetric(vertical: 10),
-          child: pw.Center(child: stampWidget),
+          padding: const pw.EdgeInsets.symmetric(vertical: 8),
+          child: pw.Center(child: ovalStamp),
         ),
       );
     }
 
-    final signatureBase = pw.Container(
+    // Place the blue oval stamp with signature inside/overlapping the
+    // signatory line beneath so the ink multiplies directly across the line.
+    return pw.SizedBox(
+      width: width,
+      child: pw.Stack(
+        overflow: pw.Overflow.visible,
+        alignment: pw.Alignment.topCenter,
+        children: [
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 108),
+            child: pw.Column(
+              mainAxisSize: pw.MainAxisSize.min,
+              children: [
+                pw.Container(
+                  width: width - 40,
+                  height: 0.75,
+                  color: sigLineSlate,
+                ),
+                pw.SizedBox(height: 3),
+                pw.Text(
+                  'AUTHORIZED SIGNATORY',
+                  style: pw.TextStyle(
+                    fontSize: 6.4,
+                    fontWeight: pw.FontWeight.bold,
+                    color: sigCaptionMuted,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          pw.Positioned(
+            top: variation.offsetY,
+            left: 5 + variation.offsetX,
+            child: ovalStamp,
+          ),
+        ],
+      ),
+    );
+  }
+
+  static pw.Widget _buildSignatureOnlyBase({
+    required pw.MemoryImage? sigImage,
+    required double width,
+  }) {
+    return pw.Container(
       width: width,
       padding: const pw.EdgeInsets.fromLTRB(10, 6, 10, 4),
       child: pw.Column(
@@ -264,86 +302,72 @@ class PdfRealisticStamp {
         ],
       ),
     );
-
-    if (!showStamp || stampWidget == null) {
-      return signatureBase;
-    }
-
-    // Stack the tilted Multiply rubber stamp at its unique per-document offset
-    // so it organically overlaps the signature strokes & signatory frame.
-    return pw.SizedBox(
-      width: width,
-      child: pw.Stack(
-        overflow: pw.Overflow.visible,
-        alignment: pw.Alignment.topCenter,
-        children: [
-          pw.Padding(
-            padding: const pw.EdgeInsets.only(top: 86),
-            child: signatureBase,
-          ),
-          pw.Positioned(
-            top: 2 + variation.offsetY,
-            left: 8 + variation.offsetX,
-            child: stampWidget,
-          ),
-        ],
-      ),
-    );
   }
 
-  /// Double-ring rubber stamp seal drawn with organic micro-broken stroke
-  /// segments (real transparent ink-skip gaps that survive PDF Multiply mode!).
-  static pw.Widget _buildDoubleBorderRubberSeal({
+  /// Double concentric OVAL rubber stamp in royal-blue stamp-pad ink with
+  /// organic broken-arc dry-ink wear, crimson center date-stamper, and
+  /// handwritten signature naturally integrated inside the lower oval curve.
+  static pw.Widget _buildDoubleOvalBlueRubberSeal({
     required pw.MemoryImage? stampImage,
+    required pw.MemoryImage? sigImage,
     required String statusLabel,
     required String dateLabel,
     required String footerLine,
     required double width,
     required int grainSeed,
   }) {
+    final sealHeight = sigImage != null ? 118.0 : 96.0;
     return pw.SizedBox(
       width: width,
+      height: sealHeight,
       child: pw.Stack(
+        alignment: pw.Alignment.center,
         children: [
           pw.Positioned.fill(
             child: pw.CustomPaint(
               painter: (PdfGraphics canvas, PdfPoint size) {
                 final rng = math.Random(grainSeed);
-                // Outer thick rubber border with tiny dry-ink skip gaps
-                _drawOrganicDistressedFrame(
+                final cx = size.x / 2.0;
+                final cy = size.y / 2.0;
+                final rxOuter = (size.x / 2.0) - 2.0;
+                final ryOuter = (size.y / 2.0) - 2.0;
+
+                // Outer thick blue oval ring with natural ink-pad skip gaps
+                _drawOrganicDistressedOval(
                   canvas,
-                  x: 1.0,
-                  y: 1.0,
-                  w: size.x - 2.0,
-                  h: size.y - 2.0,
-                  strokeWidth: 2.0,
-                  color: stampForestInk,
+                  cx: cx,
+                  cy: cy,
+                  rx: rxOuter,
+                  ry: ryOuter,
+                  strokeWidth: 2.1,
+                  color: stampBlueInk,
                   rng: rng,
                 );
-                // Inner thin hairline border with subtle secondary gaps
-                _drawOrganicDistressedFrame(
+                // Inner thin hairline oval ring
+                _drawOrganicDistressedOval(
                   canvas,
-                  x: 4.0,
-                  y: 4.0,
-                  w: size.x - 8.0,
-                  h: size.y - 8.0,
+                  cx: cx,
+                  cy: cy,
+                  rx: rxOuter - 3.6,
+                  ry: ryOuter - 3.4,
                   strokeWidth: 0.75,
-                  color: stampForestInk,
+                  color: stampBlueInk,
                   rng: rng,
                 );
               },
             ),
           ),
           pw.Padding(
-            padding: const pw.EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            padding: const pw.EdgeInsets.symmetric(horizontal: 22, vertical: 9),
             child: pw.Column(
+              mainAxisAlignment: pw.MainAxisAlignment.center,
               mainAxisSize: pw.MainAxisSize.min,
               children: [
                 if (stampImage != null)
                   pw.Image(
                     stampImage,
-                    height: 36,
-                    width: width - 28,
+                    height: 29,
+                    width: width - 66,
                     fit: pw.BoxFit.contain,
                   )
                 else
@@ -351,24 +375,24 @@ class PdfRealisticStamp {
                     'TOWN TREASURE LIMITED',
                     textAlign: pw.TextAlign.center,
                     style: pw.TextStyle(
-                      fontSize: 8.8,
+                      fontSize: 7.8,
                       fontWeight: pw.FontWeight.bold,
-                      color: stampForestInk,
-                      letterSpacing: 0.9,
+                      color: stampBlueInk,
+                      letterSpacing: 0.8,
                     ),
                   ),
-                pw.SizedBox(height: 4),
+                pw.SizedBox(height: 2.5),
                 pw.Container(
-                  width: double.infinity,
+                  width: width - 48,
                   padding: const pw.EdgeInsets.symmetric(
                     horizontal: 6,
-                    vertical: 2.2,
+                    vertical: 1.6,
                   ),
                   decoration: const pw.BoxDecoration(
                     border: pw.Border.symmetric(
                       horizontal: pw.BorderSide(
-                        color: stampForestInk,
-                        width: 0.75,
+                        color: stampBlueInk,
+                        width: 0.7,
                       ),
                     ),
                   ),
@@ -376,35 +400,45 @@ class PdfRealisticStamp {
                     statusLabel,
                     textAlign: pw.TextAlign.center,
                     style: pw.TextStyle(
-                      fontSize: 9.6,
+                      fontSize: 8.6,
                       fontWeight: pw.FontWeight.bold,
-                      color: stampForestInk,
-                      letterSpacing: 1.2,
+                      color: stampBlueInk,
+                      letterSpacing: 1.1,
                     ),
                   ),
                 ),
                 if (dateLabel.isNotEmpty) ...[
-                  pw.SizedBox(height: 3),
+                  pw.SizedBox(height: 2.2),
                   pw.Text(
                     dateLabel,
                     textAlign: pw.TextAlign.center,
                     style: pw.TextStyle(
                       font: pw.Font.courierBold(),
-                      fontSize: 9.0,
+                      fontSize: 8.8,
                       color: stampDateRedInk,
                       letterSpacing: 1.1,
                     ),
                   ),
                 ],
-                pw.SizedBox(height: 2.5),
+                if (sigImage != null) ...[
+                  pw.SizedBox(height: 1.5),
+                  pw.Image(
+                    sigImage,
+                    height: 26,
+                    width: width - 78,
+                    fit: pw.BoxFit.contain,
+                  ),
+                ],
+                pw.SizedBox(height: 1.5),
                 pw.Text(
                   footerLine,
                   textAlign: pw.TextAlign.center,
+                  maxLines: 1,
                   style: pw.TextStyle(
-                    fontSize: 5.8,
+                    fontSize: 5.2,
                     fontWeight: pw.FontWeight.bold,
-                    color: stampForestInk,
-                    letterSpacing: 0.5,
+                    color: stampBlueInk,
+                    letterSpacing: 0.4,
                   ),
                 ),
               ],
@@ -415,48 +449,42 @@ class PdfRealisticStamp {
     );
   }
 
-  /// Draws a rounded-feel rubber stamp frame whose 4 edges carry tiny natural
-  /// dry-ink gaps (1.2-2.8pt) so real paper texture shines through under
-  /// `PdfBlendMode.multiply`.
-  static void _drawOrganicDistressedFrame(
+  /// Draws an elliptical rubber-stamp ring composed of fine arc strokes with
+  /// subtle natural dry-ink gaps so paper texture shines through under Multiply.
+  static void _drawOrganicDistressedOval(
     PdfGraphics canvas, {
-    required double x,
-    required double y,
-    required double w,
-    required double h,
+    required double cx,
+    required double cy,
+    required double rx,
+    required double ry,
     required double strokeWidth,
     required PdfColor color,
     required math.Random rng,
   }) {
-    if (w <= 8 || h <= 8) return;
+    if (rx <= 6 || ry <= 6) return;
     canvas
       ..setStrokeColor(color)
       ..setLineWidth(strokeWidth)
       ..setLineCap(PdfLineCap.round);
 
-    void drawSegmentedEdge(double x1, double y1, double x2, double y2) {
-      final dx = x2 - x1;
-      final dy = y2 - y1;
-      final len = math.sqrt(dx * dx + dy * dy);
-      if (len <= 1) return;
-      var pos = 0.0;
-      while (pos < len) {
-        final seg = 16.0 + rng.nextDouble() * 28.0;
-        final end = math.min(len, pos + seg);
-        final t0 = pos / len;
-        final t1 = end / len;
-        canvas
-          ..moveTo(x1 + dx * t0, y1 + dy * t0)
-          ..lineTo(x1 + dx * t1, y1 + dy * t1);
-        final gap = 1.1 + rng.nextDouble() * 1.9;
-        pos = end + gap;
+    const totalSteps = 120;
+    var i = 0;
+    while (i < totalSteps) {
+      final runSteps = 8 + rng.nextInt(14);
+      final endStep = math.min(totalSteps, i + runSteps);
+      for (var s = i; s <= endStep; s++) {
+        final theta = (s / totalSteps) * 2.0 * math.pi;
+        final px = cx + rx * math.cos(theta);
+        final py = cy + ry * math.sin(theta);
+        if (s == i) {
+          canvas.moveTo(px, py);
+        } else {
+          canvas.lineTo(px, py);
+        }
       }
+      // 1-step subtle dry-ink gap (~1.4-2.5pt along the ellipse)
+      i = endStep + 1;
     }
-
-    drawSegmentedEdge(x, y, x + w, y);
-    drawSegmentedEdge(x + w, y, x + w, y + h);
-    drawSegmentedEdge(x + w, y + h, x, y + h);
-    drawSegmentedEdge(x, y + h, x, y);
     canvas.strokePath();
   }
 

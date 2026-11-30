@@ -1,11 +1,14 @@
+import 'package:flutter/painting.dart';
+
 /// Coordinates temporary suppression of background screen-lock when the app
 /// intentionally hands off control to an Android system activity (camera,
-/// gallery picker, ML Kit document scanner, share sheet, print dialog,
+/// gallery picker, document scanner, share sheet, print dialog,
 /// WhatsApp/browser intent, or in-app biometric confirmation).
 ///
-/// Includes a brief post-return handoff window cleared automatically once the
-/// host Activity finishes resuming, preventing Samsung/Android camera-return
-/// lifecycle races from locking the user out immediately after taking a photo.
+/// Also trims dormant decoded bitmaps from Flutter's image cache before opening
+/// heavy camera/scanner activities so Android has maximum RAM headroom and
+/// avoids low-memory process kills, and includes a brief post-return handoff
+/// window cleared automatically once the host Activity finishes resuming.
 class AppLockGuard {
   AppLockGuard._();
 
@@ -40,6 +43,11 @@ class AppLockGuard {
     _suppressDepth++;
     _awaitingResumeAfterExternal = false;
     _handoffExpiresAt = null;
+    try {
+      // Free dormant decoded images before handing control to the Android
+      // Camera / Scanner HAL to reduce OOM risk on 4-6 GB Android devices.
+      PaintingBinding.instance.imageCache.clear();
+    } catch (_) {}
     try {
       return await action();
     } finally {

@@ -19,6 +19,9 @@ import 'ui/features/clerk/clerk_view_model.dart';
 /// compact produce row verification, duplicate checking, and 30-day / 7-day idle token enforcement.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  PaintingBinding.instance.imageCache
+    ..maximumSize = 100
+    ..maximumSizeBytes = 42 << 20;
   await SupabaseService.initialize();
 
   final cryptoService = CryptoService();

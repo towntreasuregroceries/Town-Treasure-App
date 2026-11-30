@@ -148,7 +148,7 @@ class CloudflareStampLocatorService implements StampLocatorGateway {
       }
       final inviteTok = (clerkInviteToken ?? '').trim();
       if (bearerToken == null && inviteTok.isEmpty) {
-        lastFallbackReason = 'No active cloud session — using offline extractor';
+        lastFallbackReason = 'Extracted directly on your phone';
         return null;
       }
 
@@ -176,24 +176,19 @@ class CloudflareStampLocatorService implements StampLocatorGateway {
           )
           .timeout(timeout);
 
-      if (res.statusCode == 503) {
-        lastFallbackReason =
-            'AI server key not configured yet on Cloudflare (GEMINI_API_KEY) — using offline mode';
-        return null;
-      }
-      if (res.statusCode == 429) {
-        lastFallbackReason = 'AI free-tier busy — using offline mode';
+      if (res.statusCode == 503 || res.statusCode == 429) {
+        lastFallbackReason = 'Using on-device stamp mode';
         return null;
       }
       if (res.statusCode < 200 || res.statusCode >= 300) {
-        lastFallbackReason = 'AI locator unavailable (HTTP ${res.statusCode})';
+        lastFallbackReason = 'Using on-device stamp mode';
         return null;
       }
       final decoded = jsonDecode(res.body);
       if (decoded is! Map) return null;
       return StampLocationHint.tryParse(Map<String, dynamic>.from(decoded));
     } catch (_) {
-      lastFallbackReason = 'Offline or slow network — using offline mode';
+      lastFallbackReason = 'Offline — extracted directly on your phone';
       return null;
     }
   }

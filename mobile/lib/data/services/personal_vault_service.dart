@@ -1,7 +1,7 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
@@ -13,6 +13,58 @@ import '../../domain/models/models.dart';
 import 'crypto_service.dart';
 import 'local_storage_service.dart';
 import 'supabase_service.dart';
+
+Uint8List _normalizeVaultPhotoIsolate(Uint8List rawBytes) {
+  img.Image? decoded;
+  try {
+    decoded = img.decodeImage(rawBytes);
+  } catch (_) {
+    decoded = null;
+  }
+  if (decoded == null) {
+    throw StateError(
+      'Could not read that photo format. Please choose a JPG or PNG image or take a new photo.',
+    );
+  }
+  var oriented = img.bakeOrientation(decoded);
+  const maxDim = 1500;
+  if (oriented.width > maxDim || oriented.height > maxDim) {
+    if (oriented.width >= oriented.height) {
+      oriented = img.copyResize(
+        oriented,
+        width: maxDim,
+        interpolation: img.Interpolation.linear,
+      );
+    } else {
+      oriented = img.copyResize(
+        oriented,
+        height: maxDim,
+        interpolation: img.Interpolation.linear,
+      );
+    }
+  }
+  return Uint8List.fromList(img.encodeJpg(oriented, quality: 84));
+}
+
+Future<Uint8List> _packVaultImagesIsolate(
+  ({List<Uint8List> pages, String title}) req,
+) async {
+  final doc = pw.Document(title: req.title, author: 'Town Treasure Vault');
+  for (final rawBytes in req.pages) {
+    final normalized = _normalizeVaultPhotoIsolate(rawBytes);
+    final memImg = pw.MemoryImage(normalized);
+    doc.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(18),
+        build: (_) => pw.Center(
+          child: pw.Image(memImg, fit: pw.BoxFit.contain),
+        ),
+      ),
+    );
+  }
+  return doc.save();
+}
 
 typedef VaultDirProvider = Future<Directory> Function();
 
@@ -80,8 +132,18 @@ class PersonalVaultService {
     return candidate.isNotEmpty ? candidate : defaultWorkerUrl;
   }
 
-  /// Combines one or more camera/gallery photos into a clean A4 PDF ready for
-  /// E2EE vault storage and `BrandedPdfViewerScreen` preview.
+  /// Normalizes a single camera/gallery photo (EXIF orientation + <=1500px
+  /// JPEG) on a background isolate so multi-page scanning stays fast and uses
+  /// minimal memory on Android phones.
+  static Future<Uint8List> normalizePhotoPage(Uint8List rawBytes) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      return _normalizeVaultPhotoIsolate(rawBytes);
+    }
+    return compute(_normalizeVaultPhotoIsolate, rawBytes);
+  }
+
+  /// Combines one or more camera/gallery photos into a clean A4 PDF on a
+  /// background isolate ready for private Vault storage and preview.
   static Future<Uint8List> packImagesToPdf(
     List<Uint8List> imagePages, {
     String title = 'Scanned Document',
@@ -89,35 +151,11 @@ class PersonalVaultService {
     if (imagePages.isEmpty) {
       throw ArgumentError('At least one image page is required.');
     }
-    final doc = pw.Document(title: title, author: 'Town Treasure Vault');
-    for (final rawBytes in imagePages) {
-      img.Image? decoded;
-      try {
-        decoded = img.decodeImage(rawBytes);
-      } catch (_) {
-        decoded = null;
-      }
-      if (decoded == null) {
-        throw StateError(
-          'Could not read that photo format. Please choose a JPG or PNG image or take a new photo.',
-        );
-      }
-      final resized = decoded.width > 1800
-          ? img.copyResize(decoded, width: 1800)
-          : decoded;
-      final normalized = Uint8List.fromList(img.encodeJpg(resized, quality: 88));
-      final memImg = pw.MemoryImage(normalized);
-      doc.addPage(
-        pw.Page(
-          pageFormat: PdfPageFormat.a4,
-          margin: const pw.EdgeInsets.all(18),
-          build: (_) => pw.Center(
-            child: pw.Image(memImg, fit: pw.BoxFit.contain),
-          ),
-        ),
-      );
+    final req = (pages: imagePages, title: title);
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      return _packVaultImagesIsolate(req);
     }
-    return doc.save();
+    return compute(_packVaultImagesIsolate, req);
   }
 
   Future<File> _localEncryptedFile(String docId) async {
@@ -221,7 +259,7 @@ class PersonalVaultService {
       final cleanUrl = normalizeWorkerUrl(workerUrl);
       if (cleanUrl.isEmpty) {
         throw StateError(
-          'Document file is not cached on this device yet and no Cloudflare R2 Worker URL is set.',
+          'This document is not saved on this phone yet. Check your internet connection and try again.',
         );
       }
       cipherBytes = await _downloadEncryptedBlob(
@@ -234,14 +272,14 @@ class PersonalVaultService {
     final plain = await _crypto.decryptBytes(cipherBytes, jwk);
     if (plain == null) {
       throw StateError(
-        'Could not decrypt document "${meta.title}" with your current vault key.',
+        'Could not unlock "${meta.title}" with your current vault key.',
       );
     }
     if (meta.sha256.isNotEmpty) {
       final actualSha = computeSha256(plain);
       if (actualSha != meta.sha256.toLowerCase()) {
         throw StateError(
-          'Integrity verification failed for "${meta.title}" (SHA-256 mismatch).',
+          'Could not verify the file integrity of "${meta.title}". Please re-download from backup.',
         );
       }
     }
@@ -311,7 +349,7 @@ class PersonalVaultService {
   }) async {
     final token = await _supabase.getAccessToken();
     if (token == null || token.isEmpty) {
-      throw StateError('Sign in to download this document from Cloudflare R2.');
+      throw StateError('Please sign in again to open your backed-up document.');
     }
     final res = await _http
         .get(
@@ -321,7 +359,7 @@ class PersonalVaultService {
         .timeout(const Duration(seconds: 45));
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw StateError(
-        'Cloudflare R2 returned HTTP ${res.statusCode} while fetching encrypted document.',
+        'Could not reach Town Treasure cloud backup right now (HTTP ${res.statusCode}).',
       );
     }
     return res.bodyBytes;

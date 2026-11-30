@@ -14,6 +14,16 @@ import 'paddle_ocr_spatial_parser.dart';
 
 export 'paddle_ocr_spatial_parser.dart';
 
+String _compressAndEncodeDataUrlIsolate(
+  ({Uint8List bytes, int maxDim, int quality}) req,
+) {
+  return OcrConsensusService.compressAndEncodeDataUrl(
+    req.bytes,
+    maxDim: req.maxDim,
+    quality: req.quality,
+  );
+}
+
 /// Abstraction over Google ML Kit on-device text recognition for testability.
 abstract class OcrTextRecognizerGateway {
   Future<String> recognizeTextFromFile(String filePath);
@@ -367,16 +377,22 @@ class OcrConsensusService {
     }
   }
 
-  /// Picks a single photo from the device camera and compresses it to a JPEG data URL.
+  /// Picks a single photo from the device camera and compresses it to a JPEG data URL
+  /// on a background isolate so Android UI stays smooth.
   Future<OcrImagePage?> pickCameraPage({int maxDim = 1600, int quality = 85}) async {
     final file = await _imagePicker.pickCameraImage(imageQuality: quality);
     if (file == null) return null;
     final bytes = await file.readAsBytes();
-    final dataUrl = compressAndEncodeDataUrl(bytes, maxDim: maxDim, quality: quality);
+    final dataUrl = await compressAndEncodeDataUrlAsync(
+      bytes,
+      maxDim: maxDim,
+      quality: quality,
+    );
     return OcrImagePage(dataUrl: dataUrl, filePath: file.path, bytes: bytes);
   }
 
-  /// Picks one or more photos from the device gallery and encodes each as a JPEG data URL.
+  /// Picks one or more photos from the device gallery and encodes each as a JPEG data URL
+  /// on a background isolate.
   Future<List<OcrImagePage>> pickGalleryPages({
     int maxDim = 1600,
     int quality = 85,
@@ -385,14 +401,18 @@ class OcrConsensusService {
     final pages = <OcrImagePage>[];
     for (final file in files) {
       final bytes = await file.readAsBytes();
-      final dataUrl = compressAndEncodeDataUrl(bytes, maxDim: maxDim, quality: quality);
+      final dataUrl = await compressAndEncodeDataUrlAsync(
+        bytes,
+        maxDim: maxDim,
+        quality: quality,
+      );
       pages.add(OcrImagePage(dataUrl: dataUrl, filePath: file.path, bytes: bytes));
     }
     return pages;
   }
 
-  /// Picks a PDF file from device storage and renders its pages as high-res
-  /// JPEG pages ready for offline `PP-OCRv5` ONNX, ML Kit, and Cloud Vision.
+  /// Picks a PDF file from device storage and renders its pages as crisp
+  /// JPEG pages on a background isolate.
   Future<List<OcrImagePage>> pickPdfPages({
     int maxDim = 1800,
     int quality = 88,
@@ -400,7 +420,7 @@ class OcrConsensusService {
     final rendered = await _pdfPicker.pickPdfRenderedPages();
     final pages = <OcrImagePage>[];
     for (final r in rendered) {
-      final dataUrl = compressAndEncodeDataUrl(
+      final dataUrl = await compressAndEncodeDataUrlAsync(
         r.bytes,
         maxDim: maxDim,
         quality: quality,
@@ -416,6 +436,20 @@ class OcrConsensusService {
     return pages;
   }
 
+  /// Background-isolate wrapper around [compressAndEncodeDataUrl] to prevent
+  /// UI jank when capturing multi-page dockets on Android phones.
+  static Future<String> compressAndEncodeDataUrlAsync(
+    Uint8List rawBytes, {
+    int maxDim = 1600,
+    int quality = 85,
+  }) async {
+    final req = (bytes: rawBytes, maxDim: maxDim, quality: quality);
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      return _compressAndEncodeDataUrlIsolate(req);
+    }
+    return compute(_compressAndEncodeDataUrlIsolate, req);
+  }
+
   /// Compresses and resizes image bytes to fit `maxDim` and returns a `data:image/jpeg;base64,...` URL.
   static String compressAndEncodeDataUrl(
     Uint8List rawBytes, {
@@ -425,12 +459,20 @@ class OcrConsensusService {
     try {
       final decoded = img.decodeImage(rawBytes);
       if (decoded != null) {
-        img.Image processed = decoded;
-        if (decoded.width > maxDim || decoded.height > maxDim) {
-          if (decoded.width >= decoded.height) {
-            processed = img.copyResize(decoded, width: maxDim);
+        img.Image processed = img.bakeOrientation(decoded);
+        if (processed.width > maxDim || processed.height > maxDim) {
+          if (processed.width >= processed.height) {
+            processed = img.copyResize(
+              processed,
+              width: maxDim,
+              interpolation: img.Interpolation.linear,
+            );
           } else {
-            processed = img.copyResize(decoded, height: maxDim);
+            processed = img.copyResize(
+              processed,
+              height: maxDim,
+              interpolation: img.Interpolation.linear,
+            );
           }
         }
         final jpgBytes = img.encodeJpg(processed, quality: quality);
@@ -483,18 +525,18 @@ class OcrConsensusService {
       for (var i = 0; i < models.length; i++) {
         final model = models[i];
         try {
-          onProgress?.call('Scanning produce lines & pricing (Cloud Vision Pass)...');
+          onProgress?.call('Reading produce items & prices...');
           final candidate = await _runGeminiDocketVision(dataUrls, model, apiKey);
           final items = candidate['items'];
           if (items is List && items.isNotEmpty) {
             geminiResult = candidate;
             break;
           }
-          lastError = StateError('Gemini model $model returned 0 items.');
+          lastError = StateError('Scanner pass $model returned 0 items.');
         } catch (err) {
           lastError = err;
           if (_isNetworkUnavailableError(err)) {
-            onProgress?.call('No internet detected — switching to on-device ML Kit OCR...');
+            onProgress?.call('Working offline — reading directly on your phone...');
             break;
           }
         }
@@ -504,13 +546,13 @@ class OcrConsensusService {
       }
     }
 
-    // Engine 2: On-Device Google ML Kit Cross-Check & Offline Fallback (web Tesseract equivalent)
+    // Engine 2: On-Device Cross-Check & Offline Fallback
     final filePages =
         pages.where((p) => p.filePath != null && p.filePath!.isNotEmpty).toList();
     final mlKitTexts = <String>[];
     final mlKitPagePayloads = <Map<String, dynamic>>[];
     if (filePages.isNotEmpty) {
-      onProgress?.call('Running on-device Google ML Kit text recognition...');
+      onProgress?.call('Reading document text on your phone...');
       for (final page in filePages) {
         try {
           if (_textRecognizer is OcrSpatialRecognizerGateway) {
@@ -559,8 +601,8 @@ class OcrConsensusService {
       );
     }
 
-    // Engine 3: Deterministic Mathematical Invariant Validator & Discrepancy Arbiter
-    onProgress?.call('Running Deterministic Mathematical Arbiter & checksum verification...');
+    // Engine 3: Mathematical Validator & Totals Check
+    onProgress?.call('Checking quantities, unit prices & totals...');
     final consensus = reconcileWithMath(
       geminiData: geminiResult,
       mlKitData: offlineData,
@@ -630,7 +672,7 @@ class OcrConsensusService {
         } catch (err) {
           lastError = err;
           if (_isNetworkUnavailableError(err)) {
-            onProgress?.call('No internet detected — switching to Google ML Kit OCR...');
+            onProgress?.call('Working offline — reading price list on your phone...');
             break;
           }
         }
@@ -836,7 +878,7 @@ class OcrConsensusService {
         final model = models[i];
         try {
           onProgress?.call(
-            'Extracting document structure, tables & formatting (Cloud Vision)...',
+            'Reading document layout, tables & headings...',
           );
           final candidate = await _runGeminiGeneralDocumentVision(
             dataUrls,
@@ -851,12 +893,12 @@ class OcrConsensusService {
             enginesUsed.add('Town Treasure Optical Engine');
             break;
           }
-          lastError = StateError('Vision model $model returned empty blocks.');
+          lastError = StateError('Scanner pass $model returned empty blocks.');
         } catch (err) {
           lastError = err;
           if (_isNetworkUnavailableError(err)) {
             onProgress?.call(
-              'Offline mode — running on-device Google ML Kit layout reconstruction...',
+              'Working offline — reconstructing document layout on your phone...',
             );
             break;
           }

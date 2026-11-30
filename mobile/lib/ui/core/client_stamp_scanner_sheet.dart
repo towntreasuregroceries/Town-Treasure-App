@@ -1127,7 +1127,7 @@ class _ClientStampScannerSheetState extends State<ClientStampScannerSheet> {
     setState(() {
       _busy = true;
       _error = null;
-      _busyMessage = 'Launching ML Kit Document Scanner...';
+      _busyMessage = 'Opening document scanner...';
     });
     try {
       final bytes = await _resolveDocScanner().scanSinglePage();
@@ -1263,10 +1263,10 @@ class _ClientStampScannerSheetState extends State<ClientStampScannerSheet> {
                 border: Border.all(color: AppTheme.borderSubtle),
               ),
               child: const Text(
-                'Paperless Verification Protocol:\n'
+                'Paperless Delivery Protocol:\n'
                 '1. Client inspects the order and stamps a blank white slip.\n'
                 '2. Client signs & writes today\'s date across their stamp.\n'
-                '3. Snap a photo or scan the slip — AI isolates, straightens, and strips the background automatically (works offline too).',
+                '3. Snap a photo or scan the slip — Town Treasure lifts, straightens, and places the stamp cleanly onto your invoice (works offline too).',
                 style: TextStyle(
                   fontSize: 12,
                   height: 1.4,
@@ -1383,8 +1383,8 @@ class _ClientStampScannerSheetState extends State<ClientStampScannerSheet> {
                             ),
                             child: Text(
                               _scanResult!.usedAiLocalization
-                                  ? 'AI Localized • ${_scanResult!.dominantInkLabel}'
-                                  : 'Offline Local • ${_scanResult!.dominantInkLabel}',
+                                  ? 'Smart Stamp • ${_scanResult!.dominantInkLabel}'
+                                  : 'Standard Mode • ${_scanResult!.dominantInkLabel}',
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontSize: 11,
@@ -1396,7 +1396,7 @@ class _ClientStampScannerSheetState extends State<ClientStampScannerSheet> {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          'SHA: ${_scanResult!.rawPhotoSha256.substring(0, 8)}…',
+                          'Seal: ${_scanResult!.rawPhotoSha256.substring(0, 8)}',
                           style: const TextStyle(
                             fontSize: 10.5,
                             fontFamily: 'monospace',

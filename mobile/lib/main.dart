@@ -25,6 +25,11 @@ import 'ui/features/dashboard/signature_scanner_sheet.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Keep decoded bitmap cache lean on Android so Camera / PDF / Scanner flows
+  // always have generous memory headroom on mid-range phones.
+  PaintingBinding.instance.imageCache
+    ..maximumSize = 100
+    ..maximumSizeBytes = 42 << 20;
   await SupabaseService.initialize();
 
   final cryptoService = CryptoService();

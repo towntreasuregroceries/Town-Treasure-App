@@ -1096,7 +1096,7 @@ class InvoicePdfBuilder {
                 if (shortSha.isNotEmpty) ...[
                   pw.SizedBox(height: 2),
                   pw.Text(
-                    'Digital POD Seal (SHA-256): $shortSha',
+                    'Digital Verification Seal: $shortSha',
                     style: pw.TextStyle(
                       font: pw.Font.courier(),
                       fontSize: 7.0,

@@ -2156,7 +2156,7 @@ void main() {
 
       expect(aiCalls, 1);
       expect(find.byKey(const Key('badge_stamp_extraction_mode')), findsOneWidget);
-      expect(find.textContaining('AI Localized'), findsOneWidget);
+      expect(find.textContaining('Smart Stamp'), findsOneWidget);
       expect(find.textContaining('SANKARA RECEIVING BAY'), findsOneWidget);
       // Receiver field auto-filled from Gemini hint
       final receiverField = tester.widget<TextField>(

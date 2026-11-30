@@ -196,7 +196,7 @@ class _UpdateCheckerSheetState extends State<UpdateCheckerSheet> {
       _isDownloading = true;
       _downloadProgress = 0;
       _errorMessage = null;
-      _statusMessage = 'Downloading and verifying SHA-256...';
+      _statusMessage = 'Downloading & verifying Town Treasure update...';
     });
 
     try {

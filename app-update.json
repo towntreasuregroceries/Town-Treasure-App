@@ -1,8 +1,8 @@
 {
-  "version": "1.2.14",
-  "buildNumber": 2028,
-  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.14/TownTreasureGroceries.apk",
-  "sha256": "18d7422a235bd8ea7f626eeb9f2aad1fa2948acbf2b0667695a2c35d881d3f5e",
-  "releaseNotes": "v1.2.14: Safaricom-grade Realistic PDF Wet-Ink Stamps across Invoices, Statements, Branded Documents & Price Lists — real PDF Multiply blend mode, authentic Forest & Crimson rubber-pad dye, organic broken-stroke border wear, dynamic date-stamper, signature overlap, and deterministic per-document randomized angle & press offset (plus translucent Multiply blending on Client POD stamps).",
+  "version": "1.2.15",
+  "buildNumber": 2029,
+  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.15/TownTreasureGroceries.apk",
+  "sha256": "907809b22e3d72e1fbcc26163c1b225843851eb03e58c84ba0f290dd8385788f",
+  "releaseNotes": "Town Treasure v1.2.15: New classic blue oval official stamp with red date and signature across all invoices, statements, delivery notes, and price lists (each document stamped with a natural hand-stamped look). Free pinch-to-zoom and smooth finger movement in the Document Viewer, smoother and more reliable camera capture in the Private Documents Vault, faster performance across Android phones, and cleaner Town Treasure wording throughout the app.",
   "mandatory": false
 }

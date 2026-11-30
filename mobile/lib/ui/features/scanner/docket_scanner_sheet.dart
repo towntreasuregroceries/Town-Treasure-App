@@ -391,7 +391,7 @@ class _DocketScannerSheetState extends State<DocketScannerSheet>
                           ),
                         ),
                         const Text(
-                          'Multi-page photos, PDF upload, offline AI OCR & CSV',
+                          'Multi-page photos, PDF upload, offline reading & CSV',
                           style: TextStyle(
                             fontSize: 12,
                             color: AppTheme.slateMuted,
