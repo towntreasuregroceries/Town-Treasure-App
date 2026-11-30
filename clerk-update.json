@@ -1,8 +1,8 @@
 {
-  "version": "1.2.15",
-  "buildNumber": 2029,
-  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.15/TownTreasureClerk.apk",
-  "sha256": "139e2464033c7156aee5dfc777e6112153843afe2bb1e58364190341b2d466f3",
-  "releaseNotes": "Town Treasure Clerk v1.2.15: Smoother, faster performance on Android phones with reliable background photo handling for multi-page dockets and client delivery stamps, plus clearer Town Treasure wording throughout the Clerk Portal.",
+  "version": "1.2.16",
+  "buildNumber": 2030,
+  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.16/TownTreasureClerk.apk",
+  "sha256": "734a1980a8fa84d594d32141f52978f0149624c72e8ee1959b58c4803ced6f23",
+  "releaseNotes": "Town Treasure Clerk v1.2.16: Keeps the Clerk Portal aligned with the latest Town Treasure release, including improved official document styling and smooth docket handling.",
   "mandatory": false
 }

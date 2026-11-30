@@ -322,6 +322,7 @@ class PriceListPdfBuilder {
               signatureBytes != null ? pw.MemoryImage(signatureBytes) : null,
           statusLabel: 'APPROVED PRICING',
           dateText: dateText,
+          placementSeed: 'pricelist|$dateText',
         ),
       ],
     );

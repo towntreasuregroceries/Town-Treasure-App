@@ -1,8 +1,8 @@
 {
-  "version": "1.2.15",
-  "buildNumber": 2029,
-  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.15/TownTreasureGroceries.apk",
-  "sha256": "907809b22e3d72e1fbcc26163c1b225843851eb03e58c84ba0f290dd8385788f",
-  "releaseNotes": "Town Treasure v1.2.15: New classic blue oval official stamp with red date and signature across all invoices, statements, delivery notes, and price lists (each document stamped with a natural hand-stamped look). Free pinch-to-zoom and smooth finger movement in the Document Viewer, smoother and more reliable camera capture in the Private Documents Vault, faster performance across Android phones, and cleaner Town Treasure wording throughout the app.",
+  "version": "1.2.16",
+  "buildNumber": 2030,
+  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.16/TownTreasureGroceries.apk",
+  "sha256": "d0a94fbf02b0f8f96dbb3c759f658a374b7668d540053e9f65641a8837e02fcd",
+  "releaseNotes": "Town Treasure v1.2.16: Refined, compact Town Treasure Limited official blue oval stamp featuring curved outer lettering, our official email, logo, red date, and neatly framed document status (Paid & Processed, Account Verified, Approved Pricing, or Authorized) on every invoice, statement, delivery note, and price list. Your signature now rests naturally along the Authorized Signatory line with subtle pen variation from document to document so every signed and stamped PDF looks genuinely completed by hand.",
   "mandatory": false
 }

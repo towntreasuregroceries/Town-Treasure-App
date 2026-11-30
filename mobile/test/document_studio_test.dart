@@ -857,6 +857,25 @@ Midday | 11:00 HRS | Karen & Kilimani
       }
       final samplePng = Uint8List.fromList(img.encodePng(sampleImg));
 
+      // Biomechanical signature humaniser is deterministic per document seed
+      // yet produces genuinely distinct stroke variations across documents.
+      final bioA1 = StampSignatureHelper.humaniseSignatureForDocument(
+        samplePng,
+        seed: 'INV-1001',
+      );
+      final bioA2 = StampSignatureHelper.humaniseSignatureForDocument(
+        samplePng,
+        seed: 'INV-1001',
+      );
+      final bioB = StampSignatureHelper.humaniseSignatureForDocument(
+        samplePng,
+        seed: 'INV-1002',
+      );
+      expect(bioA1, equals(bioA2));
+      expect(bioA1, isNot(equals(bioB)));
+      expect(img.decodeImage(bioA1), isNotNull);
+      expect(img.decodeImage(bioB), isNotNull);
+
       final doc = pw.Document(compress: false);
       doc.addPage(
         pw.Page(
@@ -867,6 +886,16 @@ Midday | 11:00 HRS | Karen & Kilimani
                 sigImage: pw.MemoryImage(samplePng),
                 statusLabel: 'PAID & PROCESSED',
                 dateText: '30/11/2026',
+                placementSeed: 'INV-1001',
+              ),
+              pw.SizedBox(height: 12),
+              PdfRealisticStamp.buildOfficialAuthorizationBlock(
+                stampImage: pw.MemoryImage(samplePng),
+                sigImage: null,
+                statusLabel: 'PAID & PROCESSED',
+                dateText: '30/11/2026',
+                placementSeed: 'INV-1002',
+                showSignature: false,
               ),
               pw.SizedBox(height: 16),
               PdfRealisticStamp.buildClientPodStampImpression(
@@ -882,7 +911,12 @@ Midday | 11:00 HRS | Karen & Kilimani
       expect(pdfAscii, contains('(30)'));
       expect(pdfAscii, contains('(NOV)'));
       expect(pdfAscii, contains('(2026)'));
+      // Curved outer ring characters & fallback status caption
+      expect(pdfAscii, contains('(T)'));
+      expect(pdfAscii, contains('(@)'));
       expect(pdfAscii, contains('(PROCESSED)'));
+      expect(PdfRealisticStamp.defaultSealWidth, lessThan(170));
+      expect(PdfRealisticStamp.defaultSealHeight, lessThan(95));
     });
   });
 }
