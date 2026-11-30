@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../../domain/models/models.dart';
 import '../../core/app_lock_guard.dart';
+import '../../core/pdf_realistic_stamp.dart';
 import '../../core/stamp_signature_helper.dart';
 import '../invoices/invoice_formatters.dart';
 
@@ -25,7 +26,6 @@ class BrandedDocumentPdfBuilder {
   static const PdfColor _altRowBg = PdfColor.fromInt(0xFFF8FAFC);
   static const PdfColor _calloutBg = PdfColor.fromInt(0xFFF0FDF4);
   static const PdfColor _watermarkColor = PdfColor.fromInt(0xFFEBEBEB);
-  static const PdfColor _stampRed = PdfColor.fromInt(0xFFDC2626);
 
   static String pdfFilename(BrandedDocument doc) {
     final rawTitle = doc.title.trim().isNotEmpty ? doc.title.trim() : 'Document';
@@ -1261,105 +1261,19 @@ class BrandedDocumentPdfBuilder {
         else
           pw.SizedBox.shrink(),
         if (showRightBox)
-          pw.Container(
-            width: 200,
-            padding:
-                const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: pw.BoxDecoration(
-              border: pw.Border.all(color: _slateDark, width: 2.0),
-              borderRadius: pw.BorderRadius.circular(8),
-            ),
-            child: pw.Column(
-              mainAxisSize: pw.MainAxisSize.min,
-              children: [
-                if (document.showStamp) ...[
-                  if (stampImage != null)
-                    pw.Image(
-                      stampImage,
-                      height: 46,
-                      width: 156,
-                      fit: pw.BoxFit.contain,
-                    )
-                  else
-                    pw.Text(
-                      'TOWN TREASURE LIMITED',
-                      textAlign: pw.TextAlign.center,
-                      style: pw.TextStyle(
-                        fontSize: 8.5,
-                        fontWeight: pw.FontWeight.bold,
-                        color: PdfColors.black,
-                      ),
-                    ),
-                  pw.SizedBox(height: 5),
-                  pw.Container(
-                    padding: const pw.EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2.5,
-                    ),
-                    decoration: const pw.BoxDecoration(
-                      border: pw.Border.symmetric(
-                        horizontal:
-                            pw.BorderSide(color: _slateDark, width: 0.7),
-                      ),
-                    ),
-                    child: pw.Text(
-                      document.stampCaption.trim().isNotEmpty
-                          ? document.stampCaption.trim().toUpperCase()
-                          : 'AUTHORIZED',
-                      style: pw.TextStyle(
-                        fontSize: 10.8,
-                        fontWeight: pw.FontWeight.bold,
-                        color: PdfColors.black,
-                        letterSpacing: 1.0,
-                      ),
-                    ),
-                  ),
-                  pw.SizedBox(height: 3),
-                  pw.Text(
-                    'DATE: $displayDate',
-                    style: pw.TextStyle(
-                      font: pw.Font.courierBold(),
-                      fontSize: 8.2,
-                      color: _stampRed,
-                    ),
-                  ),
-                ],
-                if (document.showSignature) ...[
-                  pw.SizedBox(height: 6),
-                  if (sigImage != null) ...[
-                    pw.Image(
-                      sigImage,
-                      height: 44,
-                      width: 160,
-                      fit: pw.BoxFit.contain,
-                    ),
-                    pw.SizedBox(height: 2),
-                  ] else
-                    pw.SizedBox(height: 24),
-                  pw.Container(
-                    width: 145,
-                    decoration: const pw.BoxDecoration(
-                      border: pw.Border(
-                        bottom: pw.BorderSide(
-                          color: PdfColor.fromInt(0xFF475569),
-                          width: 0.7,
-                        ),
-                      ),
-                    ),
-                  ),
-                  pw.SizedBox(height: 3),
-                  pw.Text(
-                    'AUTHORIZED SIGNATORY',
-                    style: pw.TextStyle(
-                      fontSize: 6.5,
-                      fontWeight: pw.FontWeight.bold,
-                      color: _textMuted,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                ],
-              ],
-            ),
+          PdfRealisticStamp.buildOfficialAuthorizationBlock(
+            stampImage: stampImage,
+            sigImage: sigImage,
+            statusLabel: document.stampCaption.trim().isNotEmpty
+                ? document.stampCaption.trim().toUpperCase()
+                : 'AUTHORIZED',
+            dateText: displayDate,
+            placementSeed: '${document.id}|${document.referenceNumber}|$displayDate',
+            footerLocationLine: document.referenceNumber.trim().isNotEmpty
+                ? 'REF: ${document.referenceNumber.trim()}'
+                : 'NAIROBI, KENYA | TEL: 0708 567 696',
+            showStamp: document.showStamp,
+            showSignature: document.showSignature,
           ),
       ],
     );

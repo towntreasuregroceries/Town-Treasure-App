@@ -6,12 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:provider/provider.dart';
 import 'package:town_treasure_groceries/data/repositories/vault_repository.dart';
 import 'package:town_treasure_groceries/data/services/crypto_service.dart';
 import 'package:town_treasure_groceries/data/services/local_storage_service.dart';
 import 'package:town_treasure_groceries/data/services/ocr_consensus_service.dart';
 import 'package:town_treasure_groceries/domain/models/models.dart';
+import 'package:town_treasure_groceries/ui/core/pdf_realistic_stamp.dart';
 import 'package:town_treasure_groceries/ui/core/stamp_signature_helper.dart';
 import 'package:town_treasure_groceries/ui/core/theme/app_theme.dart';
 import 'package:town_treasure_groceries/ui/features/documents/branded_document_pdf_builder.dart';
@@ -817,6 +819,70 @@ Midday | 11:00 HRS | Karen & Kilimani
       final dnTable = createdDn.blocks.firstWhere((b) => b.isTable);
       expect(dnTable.tableRows.length, 2); // Header + Roma Tomatoes ONLY
       expect(dnTable.tableRows[1][1], 'Roma Tomatoes');
+    });
+
+    test(
+        'PdfRealisticStamp formats rubber stamp dates and emits real PDF /BM /Multiply wet-ink blend state',
+        () async {
+      expect(
+        PdfRealisticStamp.formatRubberStampDate('2026-11-30'),
+        '30 NOV 2026',
+      );
+      expect(
+        PdfRealisticStamp.formatRubberStampDate('30/11/2026'),
+        '30 NOV 2026',
+      );
+
+      // Randomized per-document placement is unique across documents yet
+      // 100% deterministic when re-exporting the same document.
+      final pA1 = StampPlacementVariation.fromSeed('INV-1001');
+      final pA2 = StampPlacementVariation.fromSeed('INV-1001');
+      final pB = StampPlacementVariation.fromSeed('INV-1002');
+      expect(pA1.angleRad, pA2.angleRad);
+      expect(pA1.offsetX, pA2.offsetX);
+      expect(pA1.offsetY, pA2.offsetY);
+      expect(
+        pA1.angleRad != pB.angleRad ||
+            pA1.offsetX != pB.offsetX ||
+            pA1.offsetY != pB.offsetY,
+        isTrue,
+      );
+
+      final sampleImg = img.Image(width: 80, height: 40, numChannels: 4);
+      img.fill(sampleImg, color: img.ColorRgba8(0, 0, 0, 0));
+      for (var y = 10; y < 30; y++) {
+        for (var x = 10; x < 70; x++) {
+          sampleImg.setPixelRgba(x, y, 25, 90, 55, 230);
+        }
+      }
+      final samplePng = Uint8List.fromList(img.encodePng(sampleImg));
+
+      final doc = pw.Document(compress: false);
+      doc.addPage(
+        pw.Page(
+          build: (_) => pw.Column(
+            children: [
+              PdfRealisticStamp.buildOfficialAuthorizationBlock(
+                stampImage: pw.MemoryImage(samplePng),
+                sigImage: pw.MemoryImage(samplePng),
+                statusLabel: 'PAID & PROCESSED',
+                dateText: '30/11/2026',
+              ),
+              pw.SizedBox(height: 16),
+              PdfRealisticStamp.buildClientPodStampImpression(
+                clientPodImage: pw.MemoryImage(samplePng),
+              ),
+            ],
+          ),
+        ),
+      );
+      final pdfBytes = await doc.save();
+      final pdfAscii = latin1.decode(pdfBytes, allowInvalid: true);
+      expect(pdfAscii, matches(RegExp(r'/BM\s*/Multiply')));
+      expect(pdfAscii, contains('(30)'));
+      expect(pdfAscii, contains('(NOV)'));
+      expect(pdfAscii, contains('(2026)'));
+      expect(pdfAscii, contains('(PROCESSED)'));
     });
   });
 }

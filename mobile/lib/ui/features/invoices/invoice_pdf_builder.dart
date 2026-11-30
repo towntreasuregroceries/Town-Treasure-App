@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../../domain/models/models.dart';
 import '../../core/app_lock_guard.dart';
+import '../../core/pdf_realistic_stamp.dart';
 import '../../core/stamp_signature_helper.dart';
 import 'invoice_formatters.dart';
 
@@ -24,7 +25,6 @@ class InvoicePdfBuilder {
   static const PdfColor _textMuted = PdfColor.fromInt(0xFF616161);
   static const PdfColor _altRowBg = PdfColor.fromInt(0xFFF8FAFC);
   static const PdfColor _watermarkColor = PdfColor.fromInt(0xFFEBEBEB);
-  static const PdfColor _stampRed = PdfColor.fromInt(0xFFDC2626);
 
   /// Generates A4 (or Letter/Thermal Roll) PDF bytes with header banner, KRA PIN
   /// under BILLED TO, line items table, totals, QR link, official stamp
@@ -1108,44 +1108,9 @@ class InvoicePdfBuilder {
             ),
           ),
           pw.SizedBox(width: 12),
-          pw.Container(
-            width: 196,
-            padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            decoration: pw.BoxDecoration(
-              color: PdfColors.white,
-              border: pw.Border.all(
-                color: const PdfColor.fromInt(0xFFCBD5E1),
-                width: 0.9,
-              ),
-              borderRadius: pw.BorderRadius.circular(6),
-            ),
-            child: pw.Column(
-              mainAxisSize: pw.MainAxisSize.min,
-              children: [
-                pw.Image(
-                  clientPodImage,
-                  height: 62,
-                  width: 176,
-                  fit: pw.BoxFit.contain,
-                ),
-                pw.SizedBox(height: 3),
-                pw.Container(
-                  width: 150,
-                  height: 0.6,
-                  color: const PdfColor.fromInt(0xFF94A3B8),
-                ),
-                pw.SizedBox(height: 2.5),
-                pw.Text(
-                  'CLIENT RECEIVING STAMP & SIGN-OFF',
-                  style: pw.TextStyle(
-                    fontSize: 6.2,
-                    fontWeight: pw.FontWeight.bold,
-                    color: _textMuted,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-              ],
-            ),
+          PdfRealisticStamp.buildClientPodStampImpression(
+            clientPodImage: clientPodImage,
+            placementSeed: '${invoice.id}|${invoice.number}|pod',
           ),
         ],
       ),
@@ -1213,95 +1178,15 @@ class InvoicePdfBuilder {
             ),
           ],
         ),
-        pw.Container(
-          width: 200,
-          padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: pw.BoxDecoration(
-            border: pw.Border.all(color: _slateDark, width: 2.0),
-            borderRadius: pw.BorderRadius.circular(8),
-          ),
-          child: pw.Column(
-            mainAxisSize: pw.MainAxisSize.min,
-            children: [
-              if (stampImage != null)
-                pw.Image(
-                  stampImage,
-                  height: 46,
-                  width: 156,
-                  fit: pw.BoxFit.contain,
-                )
-              else
-                pw.Text(
-                  'TOWN TREASURE GROCERIES',
-                  textAlign: pw.TextAlign.center,
-                  style: pw.TextStyle(
-                    fontSize: 8.5,
-                    fontWeight: pw.FontWeight.bold,
-                    color: PdfColors.black,
-                  ),
-                ),
-              pw.SizedBox(height: 5),
-              pw.Container(
-                padding:
-                    const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
-                decoration: const pw.BoxDecoration(
-                  border: pw.Border.symmetric(
-                    horizontal: pw.BorderSide(color: _slateDark, width: 0.7),
-                  ),
-                ),
-                child: pw.Text(
-                  invoice.isPaid ? 'PAID & PROCESSED' : 'AUTHORIZED',
-                  style: pw.TextStyle(
-                    fontSize: 11.0,
-                    fontWeight: pw.FontWeight.bold,
-                    color: PdfColors.black,
-                    letterSpacing: 1.0,
-                  ),
-                ),
-              ),
-              pw.SizedBox(height: 3),
-              pw.Text(
-                'DATE: $stampDate',
-                style: pw.TextStyle(
-                  font: pw.Font.courierBold(),
-                  fontSize: 8.2,
-                  color: _stampRed,
-                ),
-              ),
-              pw.SizedBox(height: 6),
-              if (sigImage != null) ...[
-                pw.Image(
-                  sigImage,
-                  height: 44,
-                  width: 160,
-                  fit: pw.BoxFit.contain,
-                ),
-                pw.SizedBox(height: 2),
-              ] else
-                pw.SizedBox(height: 24),
-              pw.Container(
-                width: 145,
-                decoration: const pw.BoxDecoration(
-                  border: pw.Border(
-                    bottom: pw.BorderSide(
-                      color: PdfColor.fromInt(0xFF475569),
-                      width: 0.7,
-                    ),
-                  ),
-                ),
-              ),
-              pw.SizedBox(height: 3),
-              pw.Text(
-                'AUTHORIZED SIGNATORY',
-                style: pw.TextStyle(
-                  fontSize: 6.5,
-                  fontWeight: pw.FontWeight.bold,
-                  color: _textMuted,
-                  letterSpacing: 0.6,
-                ),
-              ),
-            ],
-          ),
+        PdfRealisticStamp.buildOfficialAuthorizationBlock(
+          stampImage: stampImage,
+          sigImage: sigImage,
+          statusLabel: invoice.isPaid ? 'PAID & PROCESSED' : 'AUTHORIZED',
+          dateText: stampDate,
+          placementSeed: '${invoice.id}|${invoice.number}|${invoice.date}',
+          footerLocationLine: invoice.cuInvoiceNumber?.isNotEmpty == true
+              ? 'eTIMS CU: ${invoice.cuInvoiceNumber}'
+              : 'NAIROBI, KENYA | TEL: 0708 567 696',
         ),
       ],
     );

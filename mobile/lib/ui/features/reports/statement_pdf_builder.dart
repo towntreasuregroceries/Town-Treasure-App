@@ -6,6 +6,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../../domain/models/models.dart';
+import '../../core/pdf_realistic_stamp.dart';
 import '../../core/stamp_signature_helper.dart';
 import 'reports_view_model.dart';
 
@@ -542,90 +543,13 @@ class StatementPdfBuilder {
     required String monthName,
     MonthlyClientEtims? monthlyEtims,
   }) {
-    final stampCard = pw.Container(
-      width: 195,
-      padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: pw.BoxDecoration(
-        border: pw.Border.all(color: _slateDark, width: 2),
-        borderRadius: const pw.BorderRadius.all(pw.Radius.circular(8)),
-      ),
-      child: pw.Column(
-        mainAxisSize: pw.MainAxisSize.min,
-        children: [
-          if (stampBytes != null)
-            pw.Image(
-              pw.MemoryImage(stampBytes),
-              height: 44,
-              width: 152,
-              fit: pw.BoxFit.contain,
-            )
-          else
-            pw.Text(
-              'TOWN TREASURE GROCERIES',
-              style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
-            ),
-          pw.SizedBox(height: 5),
-          pw.Container(
-            padding:
-                const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
-            decoration: const pw.BoxDecoration(
-              border: pw.Border.symmetric(
-                horizontal: pw.BorderSide(color: _slateDark, width: 0.7),
-              ),
-            ),
-            child: pw.Text(
-              'ACCOUNT VERIFIED',
-              style: pw.TextStyle(
-                fontSize: 10.5,
-                fontWeight: pw.FontWeight.bold,
-                color: PdfColors.black,
-                letterSpacing: 0.9,
-              ),
-            ),
-          ),
-          pw.SizedBox(height: 3),
-          pw.Text(
-            'DATE: $dateText',
-            style: pw.TextStyle(
-              font: pw.Font.courierBold(),
-              fontSize: 8,
-              color: _dangerRed,
-            ),
-          ),
-          pw.SizedBox(height: 6),
-          if (signatureBytes != null) ...[
-            pw.Image(
-              pw.MemoryImage(signatureBytes),
-              height: 42,
-              width: 155,
-              fit: pw.BoxFit.contain,
-            ),
-            pw.SizedBox(height: 2),
-          ] else
-            pw.SizedBox(height: 22),
-          pw.Container(
-            width: 140,
-            decoration: const pw.BoxDecoration(
-              border: pw.Border(
-                bottom: pw.BorderSide(
-                  color: PdfColor.fromInt(0xFF475569),
-                  width: 0.7,
-                ),
-              ),
-            ),
-          ),
-          pw.SizedBox(height: 3),
-          pw.Text(
-            'AUTHORIZED SIGNATORY',
-            style: pw.TextStyle(
-              fontSize: 6.5,
-              fontWeight: pw.FontWeight.bold,
-              color: _textMuted,
-              letterSpacing: 0.6,
-            ),
-          ),
-        ],
-      ),
+    final stampCard = PdfRealisticStamp.buildOfficialAuthorizationBlock(
+      stampImage: stampBytes != null ? pw.MemoryImage(stampBytes) : null,
+      sigImage: signatureBytes != null ? pw.MemoryImage(signatureBytes) : null,
+      statusLabel: 'ACCOUNT VERIFIED',
+      dateText: dateText,
+      placementSeed: 'stmt|$monthName|$dateText',
+      footerLocationLine: 'STATEMENT: ${monthName.toUpperCase()}',
     );
 
     final hasMonthlyEtims = monthlyEtims != null &&

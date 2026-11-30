@@ -27,8 +27,9 @@ class StampSignatureHelper {
   static String? _cachedSigUri;
   static Uint8List? _cachedSigPng;
 
-  /// Tight-crops `stamp.png` around its visible emblem and converts the dark
-  /// forest-green textured stamp into high-contrast charcoal stamp ink.
+  /// Tight-crops `stamp.png` around its visible emblem and tints the organic
+  /// distressed stamp texture into rich corporate forest-green rubber-pad dye
+  /// (`#1B5E3A`) so it multiplies realistically onto PDF documents.
   static Uint8List? prepareStampPng(Uint8List? rawBytes) {
     if (rawBytes == null || rawBytes.isEmpty) return null;
     final key = Object.hash(
@@ -54,6 +55,11 @@ class StampSignatureHelper {
       var maxX = -1;
       var maxY = -1;
 
+      // Authentic Town Treasure deep forest rubber-stamp pad dye (#1B5E3A)
+      const dyeR = 24;
+      const dyeG = 94;
+      const dyeB = 56;
+
       for (var y = 0; y < h; y++) {
         for (var x = 0; x < w; x++) {
           final p = decoded.getPixel(x, y);
@@ -68,10 +74,16 @@ class StampSignatureHelper {
             continue;
           }
 
-          // Boost midtone ink density so textured stamp letters stay crisp
-          final darkened = (lum * 0.52).round().clamp(12, 165);
-          final boostedAlpha = math.min(255, (a * 1.12).round());
-          out.setPixelRgba(x, y, darkened, darkened, darkened, boostedAlpha);
+          // Preserve natural rubber-ink distress grain via alpha density while
+          // locking pigment hue to authentic forest-green stamp pad ink.
+          final inkDensity = ((246.0 - lum) / 215.0).clamp(0.15, 1.0);
+          final boostedAlpha =
+              math.min(245, (a * (0.45 + 0.65 * inkDensity)).round());
+          final shade = (0.72 + 0.28 * (1.0 - inkDensity));
+          final r = (dyeR * shade).round().clamp(14, 48);
+          final g = (dyeG * shade).round().clamp(62, 118);
+          final b = (dyeB * shade).round().clamp(36, 76);
+          out.setPixelRgba(x, y, r, g, b, boostedAlpha);
 
           if (boostedAlpha > 35 && lum < 235) {
             if (x < minX) minX = x;
