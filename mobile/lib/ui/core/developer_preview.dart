@@ -9,6 +9,9 @@ class DeveloperPreviewConfig {
   DeveloperPreviewConfig._();
 
   static const String developerEmail = 'onderegerald@gmail.com';
+  /// Set to `true` whenever you want to re-expose the developer preview toggle
+  /// in More & Tools. Kept `false` so the developer sees the exact same UI as Vero.
+  static const bool showDeveloperToggle = false;
   static const String devManifestUrl =
       'https://towntreasuregroceries.github.io/Town-Treasure-App/dev-update.json';
   static const String prodOwnerManifestUrl =

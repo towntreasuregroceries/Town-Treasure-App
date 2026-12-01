@@ -923,9 +923,10 @@ class _MoreHubScreen extends StatelessWidget {
     } catch (_) {
       devPreview = null;
     }
-    final isDeveloper = DeveloperPreviewConfig.isDeveloperEmail(
-      dashboardViewModel.userEmail,
-    );
+    final showDevSection = DeveloperPreviewConfig.showDeveloperToggle &&
+        DeveloperPreviewConfig.isDeveloperEmail(
+          dashboardViewModel.userEmail,
+        );
     final redesignedUi =
         devPreview?.isRedesignedUiActiveFor(dashboardViewModel.userEmail) ??
             true;
@@ -1006,7 +1007,7 @@ class _MoreHubScreen extends StatelessWidget {
                   ),
                 ),
               ),
-              if (isDeveloper) ...[
+              if (showDevSection) ...[
                 const SizedBox(height: 16),
                 const _SectionLabel(title: 'Developer Preview'),
                 const SizedBox(height: 8),
