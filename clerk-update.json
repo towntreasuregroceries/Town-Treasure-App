@@ -1,8 +1,9 @@
 {
-  "version": "1.2.16",
-  "buildNumber": 2030,
-  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.16/TownTreasureClerk.apk",
-  "sha256": "734a1980a8fa84d594d32141f52978f0149624c72e8ee1959b58c4803ced6f23",
-  "releaseNotes": "Town Treasure Clerk v1.2.16: Keeps the Clerk Portal aligned with the latest Town Treasure release, including improved official document styling and smooth docket handling.",
-  "mandatory": false
+  "version": "1.2.17",
+  "buildNumber": 2031,
+  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.17/TownTreasureClerk.apk",
+  "sha256": "62607022cdfb89f86cea3d9cc20c3e605379e5b74c0f8bf4392ccd4a301df711",
+  "releaseNotes": "Town Treasure Clerk v1.2.17: Clerks can now edit any sent docket while it is still waiting for owner review (before approval), plus stronger security for document scanning and digitally verified app updates.",
+  "mandatory": false,
+  "manifestSignature": "pHDZ1GUkLA0YxGYVMiQ3rTn9WF8mTVyMYT0uZkXVUAjLrTzTPdtQKw5/Ha5Hp6Ap5snQXRz6L8elCiV2QEp4CQ=="
 }
