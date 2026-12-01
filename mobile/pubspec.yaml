@@ -2,7 +2,7 @@ name: town_treasure_groceries
 description: "Town Treasure Groceries mobile application for invoice, ledger, payroll, price list, and clerk staging management."
 publish_to: 'none'
 
-version: 1.2.17+31
+version: 1.2.18+2032
 
 environment:
   sdk: ^3.13.2
@@ -37,6 +37,7 @@ dependencies:
   flutter_local_notifications: ^17.2.2
   url_launcher: ^6.3.0
   workmanager: ^0.10.10
+  shorebird_code_push: ^2.0.7
 
 dev_dependencies:
   flutter_test:
@@ -51,3 +52,4 @@ flutter:
     - assets/logo.jpg
     - assets/stamp.png
     - assets/favicon.png
+    - shorebird.yaml

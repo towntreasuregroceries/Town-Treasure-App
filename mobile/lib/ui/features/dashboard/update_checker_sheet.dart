@@ -2,28 +2,32 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../../data/services/instant_patch_service.dart';
 import '../../../data/services/remote_update_service.dart';
 import '../../core/app_lock_guard.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
 
-/// Modal bottom sheet using `RemoteUpdateService` to check for APK releases,
-/// display release notes, verify SHA-256 checksums, and trigger installation.
+/// Modal bottom sheet using `RemoteUpdateService` (for major APK upgrades) and
+/// `InstantPatchService` (for silent in-app updates without Android Installer).
 class UpdateCheckerSheet extends StatefulWidget {
   const UpdateCheckerSheet({
     super.key,
     required this.updateService,
     required this.manifestUrl,
+    this.instantPatchService,
   });
 
   final RemoteUpdateService updateService;
   final String manifestUrl;
+  final InstantPatchService? instantPatchService;
 
   /// Opens the OTA updater bottom sheet with a standard modal presentation.
   static Future<void> show(
     BuildContext context, {
     required RemoteUpdateService updateService,
     required String manifestUrl,
+    InstantPatchService? instantPatchService,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -35,6 +39,7 @@ class UpdateCheckerSheet extends StatefulWidget {
       builder: (context) => UpdateCheckerSheet(
         updateService: updateService,
         manifestUrl: manifestUrl,
+        instantPatchService: instantPatchService,
       ),
     );
   }
@@ -128,6 +133,7 @@ class UpdateAvailableBanner extends StatelessWidget {
 
 class _UpdateCheckerSheetState extends State<UpdateCheckerSheet> {
   late final TextEditingController _urlCtrl;
+  late final InstantPatchService _instantPatchService;
 
   bool _isChecking = false;
   bool _isDownloading = false;
@@ -135,11 +141,13 @@ class _UpdateCheckerSheetState extends State<UpdateCheckerSheet> {
   String? _errorMessage;
   String? _statusMessage;
   UpdateCheckResult? _checkResult;
+  InstantPatchReport? _instantPatchReport;
 
   @override
   void initState() {
     super.initState();
     _urlCtrl = TextEditingController(text: widget.manifestUrl);
+    _instantPatchService = widget.instantPatchService ?? InstantPatchService();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _urlCtrl.text.trim().isNotEmpty) {
         _checkForUpdates();
@@ -164,17 +172,27 @@ class _UpdateCheckerSheetState extends State<UpdateCheckerSheet> {
       _isChecking = true;
       _errorMessage = null;
       _statusMessage = null;
+      _instantPatchReport = null;
     });
 
     try {
-      final result = await widget.updateService.checkForUpdate(url);
+      final results = await Future.wait<Object?>([
+        widget.updateService.checkForUpdate(url),
+        _instantPatchService.checkAndApplySilentUpdate(),
+      ]);
+      final result = results[0]! as UpdateCheckResult;
+      final patchReport = results[1]! as InstantPatchReport;
       if (!mounted) return;
+      final patchSuffix = patchReport.currentPatchNumber != null
+          ? ' • Quick Update #${patchReport.currentPatchNumber}'
+          : '';
       setState(() {
         _checkResult = result;
+        _instantPatchReport = patchReport;
         _isChecking = false;
         _statusMessage = result.updateAvailable
             ? 'Update v${result.manifest!.version} (build ${result.manifest!.buildNumber}) is available.'
-            : 'You are on the latest version (v${result.currentVersion}, build ${result.currentBuildNumber}).';
+            : 'You are on the latest version (v${result.currentVersion}, build ${result.currentBuildNumber}$patchSuffix).';
       });
     } catch (e) {
       if (!mounted) return;
@@ -341,6 +359,55 @@ class _UpdateCheckerSheetState extends State<UpdateCheckerSheet> {
                   ],
                 ),
               ),
+            if (_instantPatchReport?.needsRestart == true) ...[
+              const SizedBox(height: 10),
+              Container(
+                key: const Key('card_instant_update_ready'),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.successSurface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AppTheme.forestGreen.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.auto_awesome_outlined,
+                      color: AppTheme.forestGreen,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Instant Update Ready',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              color: AppTheme.forestGreenDeep,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _instantPatchReport!.downloadedNow
+                                ? 'New Town Treasure improvements were downloaded automatically. Close and reopen the app to apply them — no installer needed.'
+                                : 'An update is ready to apply. Close and reopen Town Treasure to activate it.',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.slateMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (manifest != null && manifest.releaseNotes.trim().isNotEmpty) ...[
               const SizedBox(height: 10),
               Container(

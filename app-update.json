@@ -1,9 +1,9 @@
 {
-  "version": "1.2.17",
-  "buildNumber": 2031,
-  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.17/TownTreasureGroceries.apk",
-  "sha256": "c8998f2aa13016337e98a884f6cc9f74faeb413ab451b48fa60e606d0d180b60",
-  "releaseNotes": "Town Treasure v1.2.17: Stronger security across Town Treasure accounts, document scanning, and app updates — including digitally verified updates, enhanced Android device protection, and smarter safeguards while reviewing dockets and invoices.",
+  "version": "1.2.18",
+  "buildNumber": 2032,
+  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.18/TownTreasureGroceries.apk",
+  "sha256": "38d2ab7800be6cfd9adf0647f8407aaccdd172c116b24860b76fa0a217e1d78a",
+  "releaseNotes": "Automatic silent updates enabled! Future Town Treasure improvements and fixes will now download quietly inside the app with no Android installer prompts.",
   "mandatory": false,
-  "manifestSignature": "k08lJLfQ7dB0dnwVu53m+29pMXW71n1Ktqgxbve4OBQpMNDbBW9MSb824hh/lc1TnzkoeLwyvE7WOQ5vBzOxBw=="
+  "manifestSignature": "SCPTQcRiQ0lmkqMdLxT3OPaJDLQMJpNpMBIQQxrzw9wUVoBfDn0fSvvn9uVW06oMHKwWnujNkIz6ydC9KpznAA=="
 }
