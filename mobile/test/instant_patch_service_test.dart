@@ -151,6 +151,8 @@ void main() {
       expect(find.text('Instant Update Ready'), findsOneWidget);
       expect(find.textContaining('Quick Update #2'), findsOneWidget);
       expect(find.textContaining('Shorebird'), findsNothing);
+      expect(find.byKey(const Key('input_update_manifest_url')), findsNothing);
+      expect(find.text('Release Manifest URL'), findsNothing);
     });
   });
 }

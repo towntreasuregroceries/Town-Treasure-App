@@ -1,9 +1,9 @@
 {
-  "version": "1.2.18",
-  "buildNumber": 2032,
-  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.18/TownTreasureGroceries.apk",
-  "sha256": "38d2ab7800be6cfd9adf0647f8407aaccdd172c116b24860b76fa0a217e1d78a",
-  "releaseNotes": "Automatic silent updates enabled! Future Town Treasure improvements and fixes will now download quietly inside the app with no Android installer prompts.",
+  "version": "1.2.19",
+  "buildNumber": 2033,
+  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.19/TownTreasureGroceries.apk",
+  "sha256": "4425e3efadb1da3a1b6ff119625f0fabeaee50a89ff07a84da47f4d3fd6cd3cf",
+  "releaseNotes": "Smoother scrolling and faster page switching, startup freeze protection, cleaner update & pending review screens, stronger background notifications (including update alerts), and support for uploading any file type into Personal Documents.",
   "mandatory": false,
-  "manifestSignature": "SCPTQcRiQ0lmkqMdLxT3OPaJDLQMJpNpMBIQQxrzw9wUVoBfDn0fSvvn9uVW06oMHKwWnujNkIz6ydC9KpznAA=="
+  "manifestSignature": "kAjA4/XEy90p1xwTs85z+sWlhu7rdBiD2kWAIGe1CfUZNxOw2o7EZhp9u/casRYJH3JXkO7z3xMcgtexvMnHCw=="
 }

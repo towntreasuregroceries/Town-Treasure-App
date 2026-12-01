@@ -1,7 +1,67 @@
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart';
+
+Future<String> _encryptVaultJsonIsolate(
+  ({Map<String, dynamic> dataObj, Map<String, dynamic> jwkKey}) req,
+) async {
+  final plaintext = Uint8List.fromList(utf8.encode(jsonEncode(req.dataObj)));
+  final aes = AesGcm.with256bits();
+  final secretKey = CryptoService.jwkToSecretKey(req.jwkKey);
+  final nonce = aes.newNonce();
+  final box = await aes.encrypt(plaintext, secretKey: secretKey, nonce: nonce);
+  final macBytes = box.mac.bytes;
+  final payload = Uint8List(
+    CryptoService.ivLengthBytes +
+        box.cipherText.length +
+        CryptoService.macLengthBytes,
+  );
+  payload.setRange(0, CryptoService.ivLengthBytes, nonce);
+  payload.setRange(
+    CryptoService.ivLengthBytes,
+    CryptoService.ivLengthBytes + box.cipherText.length,
+    box.cipherText,
+  );
+  payload.setRange(
+    CryptoService.ivLengthBytes + box.cipherText.length,
+    payload.length,
+    macBytes,
+  );
+  return base64Encode(payload);
+}
+
+Future<Map<String, dynamic>?> _decryptVaultJsonIsolate(
+  ({String base64Str, Map<String, dynamic> jwkKey}) req,
+) async {
+  try {
+    final payload = Uint8List.fromList(base64Decode(req.base64Str));
+    if (payload.length <
+        CryptoService.ivLengthBytes + CryptoService.macLengthBytes) {
+      return null;
+    }
+    final aes = AesGcm.with256bits();
+    final secretKey = CryptoService.jwkToSecretKey(req.jwkKey);
+    final iv = payload.sublist(0, CryptoService.ivLengthBytes);
+    final cipherText = payload.sublist(
+      CryptoService.ivLengthBytes,
+      payload.length - CryptoService.macLengthBytes,
+    );
+    final macBytes =
+        payload.sublist(payload.length - CryptoService.macLengthBytes);
+    final decrypted = await aes.decrypt(
+      SecretBox(cipherText, nonce: iv, mac: Mac(macBytes)),
+      secretKey: secretKey,
+    );
+    final decoded = jsonDecode(utf8.decode(decrypted));
+    if (decoded is Map<String, dynamic>) return decoded;
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
 
 /// WebCrypto-compatible E2EE service matching `Crypto` in `data.js`.
 ///
@@ -162,11 +222,20 @@ class CryptoService {
     }
   }
 
+  bool get _canOffloadIsolate =>
+      !kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST');
+
   /// Encrypts a JSON-serializable object and returns base64 `[IV(12) | cipher | tag(16)]`.
   Future<String> encrypt(
     Map<String, dynamic> dataObj,
     Map<String, dynamic> jwkKey,
   ) async {
+    if (_canOffloadIsolate) {
+      return compute(
+        _encryptVaultJsonIsolate,
+        (dataObj: dataObj, jwkKey: jwkKey),
+      );
+    }
     final plaintext = Uint8List.fromList(utf8.encode(jsonEncode(dataObj)));
     final encrypted = await encryptBytes(plaintext, jwkKey);
     return base64Encode(encrypted);
@@ -179,6 +248,12 @@ class CryptoService {
     Map<String, dynamic>? jwkKey,
   ) async {
     if (base64Str == null || base64Str.isEmpty || jwkKey == null) return null;
+    if (_canOffloadIsolate && base64Str.length >= 16 * 1024) {
+      return compute(
+        _decryptVaultJsonIsolate,
+        (base64Str: base64Str, jwkKey: jwkKey),
+      );
+    }
     try {
       final payload = Uint8List.fromList(base64Decode(base64Str));
       if (payload.length < ivLengthBytes + macLengthBytes) {

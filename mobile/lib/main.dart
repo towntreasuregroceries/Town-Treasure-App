@@ -30,11 +30,20 @@ Future<void> main() async {
   PaintingBinding.instance.imageCache
     ..maximumSize = 100
     ..maximumSizeBytes = 42 << 20;
-  await SupabaseService.initialize();
+
+  // Never allow a stalled network/storage call to trap Android on the native
+  // dark launch splash screen forever. Every startup await is bounded & guarded.
+  try {
+    await SupabaseService.initialize().timeout(const Duration(seconds: 6));
+  } catch (_) {
+    // App will still launch and retry auth cleanly inside AuthScreen.
+  }
 
   final cryptoService = CryptoService();
   final localStorageService = LocalStorageService();
-  await localStorageService.init();
+  try {
+    await localStorageService.init().timeout(const Duration(seconds: 5));
+  } catch (_) {}
 
   final supabaseService = CloudflareBackendService(
     authGateway: SupabaseService(),
@@ -44,7 +53,11 @@ Future<void> main() async {
     localStorage: localStorageService,
     supabase: supabaseService,
   );
-  await vaultRepository.loadFromLocalCache();
+  try {
+    await vaultRepository
+        .loadFromLocalCache()
+        .timeout(const Duration(seconds: 4));
+  } catch (_) {}
 
   final authRepository = AuthRepository(
     supabase: supabaseService,
@@ -63,8 +76,11 @@ Future<void> main() async {
     authGateway: supabaseService,
   );
 
-  await BackgroundUpdateWorker.initializeAndSchedule(
-    localStorage: localStorageService,
+  // Schedule background workers & temp cleanup without blocking the first frame.
+  unawaited(
+    BackgroundUpdateWorker.initializeAndSchedule(
+      localStorage: localStorageService,
+    ),
   );
   unawaited(RemoteUpdateService.purgeStaleTempExports());
 

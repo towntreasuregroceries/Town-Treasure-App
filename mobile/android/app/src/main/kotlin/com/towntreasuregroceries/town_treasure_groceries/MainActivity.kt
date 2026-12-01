@@ -28,7 +28,7 @@ class MainActivity : FlutterFragmentActivity() {
         private const val REQ_PICK_RAW_DOC = 4110
         private const val MAX_PDF_PAGES = 12
         private const val MAX_PAGE_WIDTH = 2000
-        private const val MAX_RAW_DOC_BYTES = 20 * 1024 * 1024
+        private const val MAX_RAW_DOC_BYTES = 24 * 1024 * 1024
     }
 
     private var pendingPdfResult: MethodChannel.Result? = null
@@ -130,13 +130,11 @@ class MainActivity : FlutterFragmentActivity() {
                 "pickRawDocument" -> {
                     clearStalePendingResults()
                     pendingRawDocResult = result
-                    val mimeTypes = arrayOf("application/pdf", "image/*", "text/plain")
                     try {
                         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                             addCategory(Intent.CATEGORY_OPENABLE)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             type = "*/*"
-                            putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
                             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
                         }
                         startActivityForResult(intent, REQ_PICK_RAW_DOC)
@@ -146,7 +144,6 @@ class MainActivity : FlutterFragmentActivity() {
                                 addCategory(Intent.CATEGORY_OPENABLE)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 type = "*/*"
-                                putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
                             }
                             startActivityForResult(fallback, REQ_PICK_RAW_DOC)
                         } catch (e: Throwable) {
@@ -246,7 +243,7 @@ class MainActivity : FlutterFragmentActivity() {
                 if (read <= 0) break
                 total += read
                 if (total > MAX_RAW_DOC_BYTES) {
-                    throw IllegalStateException("Selected document exceeds the 20 MB size limit.")
+                    throw IllegalStateException("Selected file exceeds the 24 MB size limit.")
                 }
                 baos.write(buf, 0, read)
             }

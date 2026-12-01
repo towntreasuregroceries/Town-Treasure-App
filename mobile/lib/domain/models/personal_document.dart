@@ -65,7 +65,13 @@ class PersonalDocument {
   final String? deletedAt;
 
   bool get isDeleted => deletedAt != null && deletedAt!.isNotEmpty;
-  bool get isPdf => mimeType.toLowerCase().contains('pdf');
+  bool get isPdf =>
+      mimeType.toLowerCase().contains('pdf') ||
+      originalFileName.toLowerCase().endsWith('.pdf');
+  bool get isImage =>
+      mimeType.toLowerCase().startsWith('image/') ||
+      RegExp(r'\.(png|jpe?g|webp|gif|bmp|heic)$', caseSensitive: false)
+          .hasMatch(originalFileName);
 
   DateTime? get parsedExpiryDate {
     final clean = expiryDate.trim();

@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import '../../../data/repositories/auth_repository.dart';
 import '../../../data/repositories/staging_repository.dart';
 import '../../../data/repositories/vault_repository.dart';
+import '../../../data/services/instant_patch_service.dart';
 import '../../../data/services/local_storage_service.dart';
 import '../../../data/services/remote_update_service.dart';
 import '../../../domain/models/models.dart';
@@ -100,6 +101,7 @@ class DashboardViewModel extends ChangeNotifier {
     OverdueNotificationGateway? notificationGateway,
     SmartNotificationGateway? smartNotificationGateway,
     this._updateService,
+    InstantPatchService? instantPatchService,
     this._updateManifestUrl = ttgDefaultManifestUrl,
     ExcelExporter? excelExporter,
     DateTime Function()? clock,
@@ -110,6 +112,7 @@ class DashboardViewModel extends ChangeNotifier {
         _notifications =
             notificationGateway ?? FlutterLocalOverdueNotificationGateway(),
         _explicitSmartNotifications = smartNotificationGateway,
+        _instantPatchService = instantPatchService ?? InstantPatchService(),
         _excelExporter = excelExporter ?? ExcelExporter(),
         _clock = clock ?? DateTime.now {
     _vault.addListener(_onDependencyChanged);
@@ -127,7 +130,7 @@ class DashboardViewModel extends ChangeNotifier {
   static const String keyLastNotifiedRecurringMonth = 'ttg_last_notified_recurring_month';
   static const String keyLastNotifiedStatementMonth = 'ttg_last_notified_statement_month';
   static const Duration pendingNotificationCooldown = Duration(hours: 24);
-  static const Duration silentUpdateCheckInterval = Duration(hours: 12);
+  static const Duration silentUpdateCheckInterval = Duration(hours: 1);
 
   final VaultRepository _vault;
   final AuthRepository _auth;
@@ -136,6 +139,7 @@ class DashboardViewModel extends ChangeNotifier {
   final OverdueNotificationGateway _notifications;
   final SmartNotificationGateway? _explicitSmartNotifications;
   final RemoteUpdateService? _updateService;
+  final InstantPatchService _instantPatchService;
   final String _updateManifestUrl;
   final ExcelExporter _excelExporter;
   final DateTime Function() _clock;
@@ -153,6 +157,10 @@ class DashboardViewModel extends ChangeNotifier {
   bool _hideBalances = false;
   NotificationPreferences _notificationPrefs = const NotificationPreferences();
   UpdateCheckResult? _availableUpdate;
+  InstantPatchReport? _instantPatchReport;
+  DashboardMetrics? _cachedMetrics;
+  List<NotificationAlertItem>? _cachedActiveAlerts;
+  final Map<String, String> _cachedRestNames = <String, String>{};
   bool _biometricEnabled = false;
   bool _canUseBiometrics = false;
   String? _userEmail;
@@ -170,7 +178,16 @@ class DashboardViewModel extends ChangeNotifier {
   bool get hideBalances => _hideBalances;
   NotificationPreferences get notificationPrefs => _notificationPrefs;
   UpdateCheckResult? get availableUpdate => _availableUpdate;
-  bool get hasUpdateAvailable => _availableUpdate?.updateAvailable == true;
+  InstantPatchReport? get instantPatchReport => _instantPatchReport;
+  bool get hasUpdateAvailable =>
+      _availableUpdate?.updateAvailable == true ||
+      _instantPatchReport?.needsRestart == true;
+
+  void _invalidateComputedCaches() {
+    _cachedMetrics = null;
+    _cachedActiveAlerts = null;
+    _cachedRestNames.clear();
+  }
   bool get biometricEnabled => _biometricEnabled;
   bool get canUseBiometrics => _canUseBiometrics;
   String? get userEmail => _userEmail;
@@ -199,6 +216,9 @@ class DashboardViewModel extends ChangeNotifier {
   /// Actionable feed of live business, sync, and update alerts for the
   /// Smart Notification Center.
   List<NotificationAlertItem> get activeAlerts {
+    final cached = _cachedActiveAlerts;
+    if (cached != null) return cached;
+
     final alerts = <NotificationAlertItem>[];
     final now = _clock();
     final thisMonth = DateFormat('yyyy-MM').format(now);
@@ -212,6 +232,17 @@ class DashboardViewModel extends ChangeNotifier {
           body: update.manifest!.releaseNotes.trim().isNotEmpty
               ? update.manifest!.releaseNotes.trim()
               : 'Tap Update to download and install the verified release.',
+          severity: NotificationSeverity.info,
+          actionLabel: 'Update',
+        ),
+      );
+    } else if (_instantPatchReport?.needsRestart == true) {
+      alerts.add(
+        const NotificationAlertItem(
+          category: NotificationCategory.appUpdates,
+          title: 'Town Treasure Update Ready',
+          body:
+              'New improvements were downloaded automatically. Close and reopen Town Treasure to apply them.',
           severity: NotificationSeverity.info,
           actionLabel: 'Update',
         ),
@@ -349,6 +380,7 @@ class DashboardViewModel extends ChangeNotifier {
       );
     }
 
+    _cachedActiveAlerts = alerts;
     return alerts;
   }
 
@@ -386,7 +418,11 @@ class DashboardViewModel extends ChangeNotifier {
   }
 
   String restaurantDisplayName(Invoice invoice) {
-    return Restaurant.invoiceDisplayName(invoice, _vault.restaurants);
+    final cacheKey = '${invoice.restaurantId}|${invoice.restaurantName}';
+    return _cachedRestNames.putIfAbsent(
+      cacheKey,
+      () => Restaurant.invoiceDisplayName(invoice, _vault.restaurants),
+    );
   }
 
   static String formatMoney(double amount) {
@@ -399,6 +435,8 @@ class DashboardViewModel extends ChangeNotifier {
 
   /// Computes KPIs and recent invoices matching `refreshDashboard()` in `dashboard.js`.
   DashboardMetrics get metrics {
+    final cached = _cachedMetrics;
+    if (cached != null) return cached;
     final now = _clock();
     final nonDrafts = _vault.invoices.where((i) => !i.isDraft).toList();
 
@@ -514,7 +552,7 @@ class DashboardViewModel extends ChangeNotifier {
     final revChangePct =
         prevRev > 0 ? ((totalSales - prevRev) / prevRev) * 100.0 : null;
 
-    return DashboardMetrics(
+    final computed = DashboardMetrics(
       thisMonthRevenue: totalSales,
       thisMonthProfit: netProfit,
       thisMonthMarginPercent: marginPercent,
@@ -533,6 +571,8 @@ class DashboardViewModel extends ChangeNotifier {
       revenueChangePercent: revChangePct,
       monthlyTrend: monthlyTrend,
     );
+    _cachedMetrics = computed;
+    return computed;
   }
 
   /// Hydrates identity, preferences, remote vault state, and pending clerk dockets.
@@ -546,6 +586,15 @@ class DashboardViewModel extends ChangeNotifier {
     _biometricEnabled = await _auth.isBiometricEnabled();
     _hideBalances = (await _storage?.getRaw(keyHideDashboardBalances)) == 'true';
     _needsVaultKeyUnlock = await _vault.needsE2eKeyUnlock();
+
+    // Ensure background WorkManager carries the user's exact manifest URL
+    // (including dev-update.json for the developer preview account).
+    unawaited(
+      BackgroundUpdateWorker.initializeAndSchedule(
+        manifestUrl: effectiveUpdateManifestUrl,
+        localStorage: _storage,
+      ),
+    );
 
     await _loadNotificationPrefs();
 
@@ -650,6 +699,7 @@ class DashboardViewModel extends ChangeNotifier {
       );
       _availableUpdate = result;
 
+      var notifiedMajor = false;
       final manifest = result.manifest;
       if (result.updateAvailable && manifest != null) {
         final rawLastBuild =
@@ -666,8 +716,31 @@ class DashboardViewModel extends ChangeNotifier {
             ttgKeyLastNotifiedUpdateBuild,
             manifest.buildNumber.toString(),
           );
+          notifiedMajor = true;
         }
       }
+
+      final patchReport = await _instantPatchService
+          .checkAndApplySilentUpdate()
+          .timeout(const Duration(seconds: 10));
+      _instantPatchReport = patchReport;
+      if (!notifiedMajor && patchReport.needsRestart) {
+        final patchSig =
+            'ready:${patchReport.currentPatchNumber ?? 0}:${patchReport.downloadedNow ? 'dl' : 'st'}';
+        final lastPatchSig =
+            await _storage?.getRaw(ttgKeyLastNotifiedInstantPatch) ?? '';
+        if (patchSig != lastPatchSig) {
+          await _smartNotifications?.showCategoryNotification(
+            category: NotificationCategory.appUpdates,
+            title: 'Town Treasure Update Ready',
+            body:
+                'New improvements were downloaded automatically. Reopen Town Treasure to apply them.',
+          );
+          await _storage?.setRaw(ttgKeyLastNotifiedInstantPatch, patchSig);
+        }
+      }
+
+      _invalidateComputedCaches();
       notifyListeners();
     } catch (_) {
       // Silent update checks never surface offline errors to the user.
@@ -990,6 +1063,7 @@ class DashboardViewModel extends ChangeNotifier {
   }
 
   void _onDependencyChanged() {
+    _invalidateComputedCaches();
     unawaited(_refreshVaultKeyState());
     notifyListeners();
   }

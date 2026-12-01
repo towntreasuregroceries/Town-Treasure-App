@@ -2,7 +2,7 @@ name: town_treasure_groceries
 description: "Town Treasure Groceries mobile application for invoice, ledger, payroll, price list, and clerk staging management."
 publish_to: 'none'
 
-version: 1.2.18+2032
+version: 1.2.19+2033
 
 environment:
   sdk: ^3.13.2

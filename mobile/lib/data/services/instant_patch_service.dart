@@ -42,18 +42,25 @@ abstract class InstantPatchDriver {
 }
 
 class _ShorebirdPatchDriver implements InstantPatchDriver {
-  _ShorebirdPatchDriver([ShorebirdUpdater? updater])
-      : _updater = updater ?? ShorebirdUpdater();
+  _ShorebirdPatchDriver([ShorebirdUpdater? updater]) : _injected = updater;
 
-  final ShorebirdUpdater _updater;
+  final ShorebirdUpdater? _injected;
+  ShorebirdUpdater? _lazyUpdater;
+
+  ShorebirdUpdater? get _updater {
+    if (_injected != null) return _injected;
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      return null;
+    }
+    return _lazyUpdater ??= ShorebirdUpdater();
+  }
 
   @override
   bool get isAvailable {
-    if (Platform.environment.containsKey('FLUTTER_TEST')) {
-      return false;
-    }
+    final updater = _updater;
+    if (updater == null) return false;
     try {
-      return _updater.isAvailable;
+      return updater.isAvailable;
     } catch (_) {
       return false;
     }
@@ -61,9 +68,10 @@ class _ShorebirdPatchDriver implements InstantPatchDriver {
 
   @override
   Future<int?> readCurrentPatchNumber() async {
-    if (!isAvailable) return null;
+    final updater = _updater;
+    if (updater == null || !isAvailable) return null;
     try {
-      final patch = await _updater.readCurrentPatch();
+      final patch = await updater.readCurrentPatch();
       return patch?.number;
     } catch (_) {
       return null;
@@ -71,10 +79,18 @@ class _ShorebirdPatchDriver implements InstantPatchDriver {
   }
 
   @override
-  Future<UpdateStatus> checkForUpdate() => _updater.checkForUpdate();
+  Future<UpdateStatus> checkForUpdate() async {
+    final updater = _updater;
+    if (updater == null) return UpdateStatus.unavailable;
+    return updater.checkForUpdate();
+  }
 
   @override
-  Future<void> downloadUpdate() => _updater.update();
+  Future<void> downloadUpdate() async {
+    final updater = _updater;
+    if (updater == null) return;
+    await updater.update();
+  }
 }
 
 /// Manages silent in-app Dart/UI updates without invoking the Android Package

@@ -557,17 +557,21 @@ class _ClerkSubmissionsScreenState extends State<ClerkSubmissionsScreen> {
             const SizedBox(height: 12),
             Row(
               children: [
-                Text(
-                  'KES ${_moneyFmt.format(item.totalSell)}',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.forestGreen,
+                Expanded(
+                  child: Text(
+                    'KES ${_moneyFmt.format(item.totalSell)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.forestGreen,
+                    ),
                   ),
                 ),
-                const Spacer(),
                 IconButton(
                   tooltip: 'Copy Docket Code',
+                  visualDensity: VisualDensity.compact,
                   onPressed: () async {
                     final code = widget.viewModel.exportDocketCode(item);
                     await Clipboard.setData(ClipboardData(text: code));
@@ -578,6 +582,7 @@ class _ClerkSubmissionsScreenState extends State<ClerkSubmissionsScreen> {
                 if (!item.isApproved)
                   IconButton(
                     tooltip: 'Delete Docket',
+                    visualDensity: VisualDensity.compact,
                     onPressed: () => _confirmDelete(item),
                     icon: const Icon(
                       Icons.delete_outline,
@@ -585,24 +590,31 @@ class _ClerkSubmissionsScreenState extends State<ClerkSubmissionsScreen> {
                       size: 20,
                     ),
                   ),
-                const SizedBox(width: 4),
-                FilledButton.icon(
-                  onPressed: () => ClerkReviewSheet.show(
-                    context,
-                    viewModel: widget.viewModel,
-                    docket: item,
-                    onApproved: widget.onInvoiceApproved,
-                    onInspectInvoice: widget.onInspectInvoice,
-                  ),
-                  icon: Icon(
-                    item.isPending
-                        ? Icons.visibility_outlined
-                        : Icons.receipt_long_outlined,
-                    size: 17,
-                  ),
-                  label: Text(item.isPending ? 'Review & Approve' : 'Details'),
-                ),
               ],
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: () => ClerkReviewSheet.show(
+                  context,
+                  viewModel: widget.viewModel,
+                  docket: item,
+                  onApproved: widget.onInvoiceApproved,
+                  onInspectInvoice: widget.onInspectInvoice,
+                ),
+                icon: Icon(
+                  item.isPending
+                      ? Icons.visibility_outlined
+                      : Icons.receipt_long_outlined,
+                  size: 17,
+                ),
+                label: Text(
+                  item.isPending ? 'Review & Approve' : 'View Details',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ),
           ],
         ),

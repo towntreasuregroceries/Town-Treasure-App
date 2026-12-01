@@ -706,52 +706,49 @@ class _InvoicesListScreenState extends State<InvoicesListScreen> {
                   ),
                 ),
               Expanded(
-                child: AnimatedSwitcher(
-                  duration: AppMotion.standard,
-                  switchInCurve: AppMotion.standardCurve,
-                  child: invoices.isEmpty
-                      ? Center(
-                          key: const ValueKey('empty'),
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.receipt_long_outlined,
-                                  size: 52,
-                                  color: AppTheme.slateMuted,
-                                ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  'No invoices found',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium
-                                      ?.copyWith(
-                                        fontWeight: FontWeight.w700,
-                                        color: AppTheme.slateInk,
-                                      ),
-                                ),
-                                const SizedBox(height: 6),
-                                const Text(
-                                  'Create an invoice or adjust your filters.',
-                                  style: TextStyle(color: AppTheme.slateMuted),
-                                ),
-                              ],
-                            ),
+                child: invoices.isEmpty
+                    ? Center(
+                        key: const ValueKey('empty'),
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.receipt_long_outlined,
+                                size: 52,
+                                color: AppTheme.slateMuted,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                'No invoices found',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .titleMedium
+                                    ?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.slateInk,
+                                    ),
+                              ),
+                              const SizedBox(height: 6),
+                              const Text(
+                                'Create an invoice or adjust your filters.',
+                                style: TextStyle(color: AppTheme.slateMuted),
+                              ),
+                            ],
                           ),
-                        )
-                      : ListView.separated(
-                          key: ValueKey(invoices.length),
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 92),
-                          itemCount: invoices.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 10),
-                          itemBuilder: (context, index) {
-                            final inv = invoices[index];
-                            final selectable = inv.status != 'paid';
-                            return _InvoiceListCard(
+                        ),
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 92),
+                        itemCount: invoices.length,
+                        separatorBuilder: (_, _) =>
+                            const SizedBox(height: 10),
+                        itemBuilder: (context, index) {
+                          final inv = invoices[index];
+                          final selectable = inv.status != 'paid';
+                          return RepaintBoundary(
+                            child: _InvoiceListCard(
                               invoice: inv,
                               clientName: _vm.displayRestaurantName(inv),
                               selectionMode: _selectionMode,
@@ -763,10 +760,10 @@ class _InvoicesListScreenState extends State<InvoicesListScreen> {
                               onView: () => _openDetail(inv),
                               onEdit: () => _openEditor(initialInvoice: inv),
                               onDelete: () => _confirmDeleteInvoice(inv),
-                            );
-                          },
-                        ),
-                ),
+                            ),
+                          );
+                        },
+                      ),
               ),
             ],
           ),

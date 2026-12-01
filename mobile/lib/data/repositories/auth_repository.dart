@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:local_auth/local_auth.dart';
 
@@ -140,7 +142,7 @@ class AuthRepository extends ChangeNotifier {
     _currentUser = null;
     await _vault.clearLocalData();
     await _storage.clearAllOnSignOut();
-    await RemoteUpdateService.purgeStaleTempExports(purgeAll: true);
+    unawaited(RemoteUpdateService.purgeStaleTempExports(purgeAll: true));
     notifyListeners();
     return true;
   }

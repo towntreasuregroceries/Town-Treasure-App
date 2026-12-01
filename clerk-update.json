@@ -1,9 +1,9 @@
 {
-  "version": "1.2.18",
-  "buildNumber": 2032,
-  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.18/TownTreasureClerk.apk",
-  "sha256": "6c34e4b64f877dfad71807546f44f843b90fc8a05ab2ccaa3af4e183e501c1cc",
-  "releaseNotes": "Automatic silent updates enabled! Future Town Treasure Clerk improvements and fixes will now download quietly inside the app with no Android installer prompts.",
+  "version": "1.2.19",
+  "buildNumber": 2033,
+  "apkUrl": "https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.19/TownTreasureClerk.apk",
+  "sha256": "2b374864d89272cb64ce234be3ba07e0a818e99e91479b2cdcfdbbe51a42a7f3",
+  "releaseNotes": "Faster app launch with startup freeze protection, smoother performance, and a cleaner update screen.",
   "mandatory": false,
-  "manifestSignature": "C9bbbKrYld6G+vk4Ikx9T6kao04/vzSl99pNIhpl84eKKgg413Yk8gkTtgetSTVsIMkbs9arxjipXPbDGFY+Bw=="
+  "manifestSignature": "UAgXJHIwNTMDFfKVGOwDrgmUmszNbcf17saC9fM52QFXwMjg2yS1RUxXG/m8PXP2dOnQhOOlD8pteRHmJ/CpAw=="
 }

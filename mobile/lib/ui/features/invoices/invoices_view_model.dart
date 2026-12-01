@@ -57,11 +57,25 @@ class InvoicesViewModel extends ChangeNotifier {
   final VaultRepository _vault;
   final Duration _autoSaveDebounce;
 
-  // --- List filters ---
+  // --- List filters & memoization caches ---
   String _searchQuery = '';
   String _filterRestaurantId = '';
   String _filterMonth = '';
   String _filterStatus = '';
+
+  List<String>? _cachedAvailableMonths;
+  List<Invoice>? _cachedDrafts;
+  List<Invoice>? _cachedFilteredInvoices;
+  final Map<String, String> _cachedDisplayNames = <String, String>{};
+
+  void _invalidateFilterCaches({bool clearVaultCaches = false}) {
+    _cachedFilteredInvoices = null;
+    if (clearVaultCaches) {
+      _cachedAvailableMonths = null;
+      _cachedDrafts = null;
+      _cachedDisplayNames.clear();
+    }
+  }
 
   String get searchQuery => _searchQuery;
   String get filterRestaurantId => _filterRestaurantId;
@@ -70,6 +84,8 @@ class InvoicesViewModel extends ChangeNotifier {
 
   /// Distinct `YYYY-MM` month keys across non-draft invoices, newest first.
   List<String> get availableMonths {
+    final cached = _cachedAvailableMonths;
+    if (cached != null) return cached;
     final months = <String>{};
     for (final inv in _vault.invoices) {
       if (inv.isDraft) continue;
@@ -77,6 +93,7 @@ class InvoicesViewModel extends ChangeNotifier {
       if (key.isNotEmpty) months.add(key);
     }
     final sorted = months.toList()..sort((a, b) => b.compareTo(a));
+    _cachedAvailableMonths = sorted;
     return sorted;
   }
 
@@ -123,24 +140,54 @@ class InvoicesViewModel extends ChangeNotifier {
 
   List<Restaurant> get restaurants => _vault.restaurants;
 
-  List<Invoice> get drafts =>
-      _vault.invoices.where((inv) => inv.isDraft).toList().reversed.toList();
+  List<Invoice> get drafts {
+    final cached = _cachedDrafts;
+    if (cached != null) return cached;
+    final res =
+        _vault.invoices.where((inv) => inv.isDraft).toList().reversed.toList();
+    _cachedDrafts = res;
+    return res;
+  }
 
   List<Invoice> get filteredInvoices {
+    final cached = _cachedFilteredInvoices;
+    if (cached != null) return cached;
+
     final rests = _vault.restaurants;
     var list = _vault.invoices.where((inv) => !inv.isDraft).toList();
-    list.sort((a, b) {
-      final dateCmp =
-          AppHelpers.appDateKey(b.date).compareTo(AppHelpers.appDateKey(a.date));
-      if (dateCmp != 0) return dateCmp;
-      return (b.createdAt ?? '').compareTo(a.createdAt ?? '');
-    });
+
+    // Filter BEFORE sorting and precompute date keys once (O(N)) instead of
+    // parsing dates repeatedly inside O(N log N) comparator calls.
+    if (_filterStatus.isNotEmpty) {
+      list = list.where((inv) => inv.status == _filterStatus).toList();
+    }
+
+    if (_filterMonth.isNotEmpty) {
+      list = list
+          .where(
+            (inv) => InvoiceFormatters.monthKeyFromDate(inv.date) == _filterMonth,
+          )
+          .toList();
+    }
+
+    if (_filterRestaurantId.isNotEmpty) {
+      final selectedIdx =
+          rests.indexWhere((r) => r.id == _filterRestaurantId);
+      if (selectedIdx < 0) {
+        _cachedFilteredInvoices = const [];
+        return const [];
+      }
+      final selected = rests[selectedIdx];
+      list = list
+          .where((inv) =>
+              Restaurant.invoiceBelongsToRestaurant(inv, selected, rests))
+          .toList();
+    }
 
     final q = _searchQuery.trim().toLowerCase();
     if (q.isNotEmpty) {
       list = list.where((inv) {
-        final displayName =
-            Restaurant.invoiceDisplayName(inv, rests).toLowerCase();
+        final displayName = displayRestaurantName(inv).toLowerCase();
         final monthKey = InvoiceFormatters.monthKeyFromDate(inv.date);
         final monthLabel =
             InvoiceFormatters.formatMonthLabel(monthKey).toLowerCase();
@@ -153,30 +200,19 @@ class InvoicesViewModel extends ChangeNotifier {
       }).toList();
     }
 
-    if (_filterRestaurantId.isNotEmpty) {
-      final selectedIdx =
-          rests.indexWhere((r) => r.id == _filterRestaurantId);
-      if (selectedIdx < 0) return const [];
-      final selected = rests[selectedIdx];
-      list = list
-          .where((inv) =>
-              Restaurant.invoiceBelongsToRestaurant(inv, selected, rests))
-          .toList();
-    }
+    final keyed = [
+      for (final inv in list)
+        (inv: inv, dateKey: AppHelpers.appDateKey(inv.date)),
+    ];
+    keyed.sort((a, b) {
+      final dateCmp = b.dateKey.compareTo(a.dateKey);
+      if (dateCmp != 0) return dateCmp;
+      return (b.inv.createdAt ?? '').compareTo(a.inv.createdAt ?? '');
+    });
 
-    if (_filterMonth.isNotEmpty) {
-      list = list
-          .where(
-            (inv) => InvoiceFormatters.monthKeyFromDate(inv.date) == _filterMonth,
-          )
-          .toList();
-    }
-
-    if (_filterStatus.isNotEmpty) {
-      list = list.where((inv) => inv.status == _filterStatus).toList();
-    }
-
-    return list;
+    final sorted = [for (final k in keyed) k.inv];
+    _cachedFilteredInvoices = sorted;
+    return sorted;
   }
 
   List<Invoice> get deletedInvoices => _vault.deletedInvoices.reversed.toList();
@@ -196,7 +232,11 @@ class InvoicesViewModel extends ChangeNotifier {
   }
 
   String displayRestaurantName(Invoice invoice) {
-    return Restaurant.invoiceDisplayName(invoice, _vault.restaurants);
+    final cacheKey = '${invoice.restaurantId}|${invoice.restaurantName}';
+    return _cachedDisplayNames.putIfAbsent(
+      cacheKey,
+      () => Restaurant.invoiceDisplayName(invoice, _vault.restaurants),
+    );
   }
 
   String generateSecureInvoiceNumber() {
@@ -271,24 +311,28 @@ class InvoicesViewModel extends ChangeNotifier {
   void setSearchQuery(String query) {
     if (_searchQuery == query) return;
     _searchQuery = query;
+    _invalidateFilterCaches();
     notifyListeners();
   }
 
   void setFilterRestaurantId(String restaurantId) {
     if (_filterRestaurantId == restaurantId) return;
     _filterRestaurantId = restaurantId;
+    _invalidateFilterCaches();
     notifyListeners();
   }
 
   void setFilterMonth(String month) {
     if (_filterMonth == month) return;
     _filterMonth = month;
+    _invalidateFilterCaches();
     notifyListeners();
   }
 
   void setFilterStatus(String status) {
     if (_filterStatus == status) return;
     _filterStatus = status;
+    _invalidateFilterCaches();
     notifyListeners();
   }
 
@@ -1316,6 +1360,7 @@ class InvoicesViewModel extends ChangeNotifier {
   }
 
   void _onVaultChanged() {
+    _invalidateFilterCaches(clearVaultCaches: true);
     notifyListeners();
   }
 

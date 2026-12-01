@@ -22,11 +22,15 @@ Future<void> main() async {
   PaintingBinding.instance.imageCache
     ..maximumSize = 100
     ..maximumSizeBytes = 42 << 20;
-  await SupabaseService.initialize();
+  try {
+    await SupabaseService.initialize().timeout(const Duration(seconds: 6));
+  } catch (_) {}
 
   final cryptoService = CryptoService();
   final localStorageService = LocalStorageService();
-  await localStorageService.init();
+  try {
+    await localStorageService.init().timeout(const Duration(seconds: 5));
+  } catch (_) {}
 
   final supabaseService = CloudflareBackendService(
     authGateway: SupabaseService(),

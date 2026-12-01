@@ -132,7 +132,6 @@ class UpdateAvailableBanner extends StatelessWidget {
 }
 
 class _UpdateCheckerSheetState extends State<UpdateCheckerSheet> {
-  late final TextEditingController _urlCtrl;
   late final InstantPatchService _instantPatchService;
 
   bool _isChecking = false;
@@ -146,25 +145,18 @@ class _UpdateCheckerSheetState extends State<UpdateCheckerSheet> {
   @override
   void initState() {
     super.initState();
-    _urlCtrl = TextEditingController(text: widget.manifestUrl);
     _instantPatchService = widget.instantPatchService ?? InstantPatchService();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _urlCtrl.text.trim().isNotEmpty) {
+      if (mounted && widget.manifestUrl.trim().isNotEmpty) {
         _checkForUpdates();
       }
     });
   }
 
-  @override
-  void dispose() {
-    _urlCtrl.dispose();
-    super.dispose();
-  }
-
   Future<void> _checkForUpdates() async {
-    final url = _urlCtrl.text.trim();
+    final url = widget.manifestUrl.trim();
     if (url.isEmpty) {
-      setState(() => _errorMessage = 'Enter a release manifest URL.');
+      setState(() => _errorMessage = 'Update service is not configured.');
       return;
     }
 
@@ -298,17 +290,7 @@ class _UpdateCheckerSheetState extends State<UpdateCheckerSheet> {
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            TextField(
-              key: const Key('input_update_manifest_url'),
-              controller: _urlCtrl,
-              enabled: !_isChecking && !_isDownloading,
-              decoration: const InputDecoration(
-                labelText: 'Release Manifest URL',
-                prefixIcon: Icon(Icons.link_outlined),
-              ),
-            ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             if (_isChecking)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 16),

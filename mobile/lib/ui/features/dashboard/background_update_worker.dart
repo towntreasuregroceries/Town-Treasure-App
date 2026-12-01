@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
@@ -10,6 +11,7 @@ import '../../../data/repositories/staging_repository.dart';
 import '../../../data/repositories/vault_repository.dart';
 import '../../../data/services/cloudflare_backend_service.dart';
 import '../../../data/services/crypto_service.dart';
+import '../../../data/services/instant_patch_service.dart';
 import '../../../data/services/local_storage_service.dart';
 import '../../../data/services/remote_update_service.dart';
 import '../../../data/services/supabase_service.dart';
@@ -23,6 +25,7 @@ const String ttgDefaultManifestUrl =
     'https://towntreasuregroceries.github.io/Town-Treasure-App/app-update.json';
 const String ttgKeyNotifPrefs = 'ttg_notif_prefs';
 const String ttgKeyLastNotifiedUpdateBuild = 'ttg_last_notified_update_build';
+const String ttgKeyLastNotifiedInstantPatch = 'ttg_last_notified_instant_patch';
 const String ttgKeyLastBgRunAt = 'ttg_last_bg_run_at';
 const String ttgKeyLastBgRunStatus = 'ttg_last_bg_run_status';
 const String ttgKeyBgWorkerVersion = 'ttg_bg_worker_version';
@@ -57,7 +60,11 @@ void ttgBackgroundCallbackDispatcher() {
           localStorage: storage,
           supabase: supabase,
         );
-        await vault.loadFromLocalCache();
+        try {
+          await vault.loadFromLocalCache().timeout(const Duration(seconds: 6));
+        } catch (_) {
+          // Never let a local cache issue prevent remote clerk or update checks.
+        }
 
         final manifestUrl =
             (inputData?['manifestUrl'] as String?)?.trim() ?? '';
@@ -67,6 +74,7 @@ void ttgBackgroundCallbackDispatcher() {
           vault: vault,
           supabase: supabase,
           updateService: RemoteUpdateService(),
+          instantPatchService: InstantPatchService(),
           overdueNotifier: notifier,
           smartNotifier: notifier,
           manifestUrl: manifestUrl.isNotEmpty ? manifestUrl : ttgDefaultManifestUrl,
@@ -133,6 +141,7 @@ class BackgroundAlertRunner {
     required RemoteUpdateService updateService,
     required OverdueNotificationGateway overdueNotifier,
     required SmartNotificationGateway smartNotifier,
+    InstantPatchService? instantPatchService,
     String manifestUrl = ttgDefaultManifestUrl,
     DateTime Function()? clock,
   }) async {
@@ -325,44 +334,70 @@ class BackgroundAlertRunner {
       }
     }
 
-    // 3. Silent OTA App Update Check (12-hour interval so checks stay light)
+    // 3. Silent OTA App Update + Instant Update Check (1-hour interval)
     final bgEmail =
         (await supabase.getCurrentUser())?.email ?? await storage.getUserEmail();
     final effectiveManifestUrl = DeveloperPreviewConfig.resolveManifestUrl(
       bgEmail,
       manifestUrl,
     );
-    if (prefs.appUpdatesEnabled && effectiveManifestUrl.trim().isNotEmpty) {
+    if (prefs.appUpdatesEnabled) {
       try {
         final rawLastCheck = await storage.getRaw(_keyLastUpdateCheckAt);
         final lastCheck = DateTime.tryParse(rawLastCheck ?? '');
         final checkedRecently = lastCheck != null &&
             !now.difference(lastCheck).isNegative &&
-            now.difference(lastCheck) < const Duration(hours: 12);
+            now.difference(lastCheck) < const Duration(hours: 1);
         if (!checkedRecently) {
-          final check = await updateService
-              .checkForUpdate(effectiveManifestUrl)
-              .timeout(const Duration(seconds: 10));
-          await storage.setRaw(
-            _keyLastUpdateCheckAt,
-            now.toUtc().toIso8601String(),
-          );
-          final manifest = check.manifest;
-          if (check.updateAvailable && manifest != null) {
-            final rawLastBuild =
-                await storage.getRaw(ttgKeyLastNotifiedUpdateBuild);
-            final lastBuild = int.tryParse(rawLastBuild ?? '') ?? 0;
-            if (manifest.buildNumber > lastBuild) {
-              await smartNotifier.showCategoryNotification(
-                category: NotificationCategory.appUpdates,
-                title: 'App Update Available (v${manifest.version})',
-                body:
-                    'A new Town Treasure Groceries release is ready. Tap to download and install.',
-              );
-              await storage.setRaw(
-                ttgKeyLastNotifiedUpdateBuild,
-                manifest.buildNumber.toString(),
-              );
+          var notifiedUpdate = false;
+          if (effectiveManifestUrl.trim().isNotEmpty) {
+            final check = await updateService
+                .checkForUpdate(effectiveManifestUrl)
+                .timeout(const Duration(seconds: 10));
+            await storage.setRaw(
+              _keyLastUpdateCheckAt,
+              now.toUtc().toIso8601String(),
+            );
+            final manifest = check.manifest;
+            if (check.updateAvailable && manifest != null) {
+              final rawLastBuild =
+                  await storage.getRaw(ttgKeyLastNotifiedUpdateBuild);
+              final lastBuild = int.tryParse(rawLastBuild ?? '') ?? 0;
+              if (manifest.buildNumber > lastBuild) {
+                await smartNotifier.showCategoryNotification(
+                  category: NotificationCategory.appUpdates,
+                  title: 'App Update Available (v${manifest.version})',
+                  body:
+                      'A new Town Treasure Groceries release is ready. Tap to download and install.',
+                );
+                await storage.setRaw(
+                  ttgKeyLastNotifiedUpdateBuild,
+                  manifest.buildNumber.toString(),
+                );
+                notifiedUpdate = true;
+              }
+            }
+          }
+
+          if (!notifiedUpdate) {
+            final patchSvc = instantPatchService ?? InstantPatchService();
+            final patchReport = await patchSvc
+                .checkAndApplySilentUpdate()
+                .timeout(const Duration(seconds: 12));
+            if (patchReport.needsRestart) {
+              final patchSig =
+                  'ready:${patchReport.currentPatchNumber ?? 0}:${patchReport.downloadedNow ? 'dl' : 'st'}';
+              final lastPatchSig =
+                  await storage.getRaw(ttgKeyLastNotifiedInstantPatch) ?? '';
+              if (patchSig != lastPatchSig) {
+                await smartNotifier.showCategoryNotification(
+                  category: NotificationCategory.appUpdates,
+                  title: 'Town Treasure Update Ready',
+                  body:
+                      'New improvements were downloaded automatically. Reopen Town Treasure to apply them.',
+                );
+                await storage.setRaw(ttgKeyLastNotifiedInstantPatch, patchSig);
+              }
             }
           }
         }
@@ -410,7 +445,11 @@ class BackgroundUpdateWorker {
     String manifestUrl = ttgDefaultManifestUrl,
     LocalStorageService? localStorage,
   }) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android ||
+        Platform.environment.containsKey('FLUTTER_TEST')) {
+      return;
+    }
     try {
       await _ensureWorkerInitialized();
       final storage = localStorage ?? LocalStorageService();
@@ -418,7 +457,8 @@ class BackgroundUpdateWorker {
         await storage.init();
       }
       final currentVer = await storage.getRaw(ttgKeyBgWorkerVersion) ?? '';
-      final policy = currentVer == '2'
+      final targetWorkerVer = '3|$manifestUrl';
+      final policy = currentVer == targetWorkerVer
           ? ExistingPeriodicWorkPolicy.keep
           : ExistingPeriodicWorkPolicy.update;
       await Workmanager().registerPeriodicTask(
@@ -432,8 +472,8 @@ class BackgroundUpdateWorker {
         ),
         inputData: <String, dynamic>{'manifestUrl': manifestUrl},
       );
-      if (currentVer != '2') {
-        await storage.setRaw(ttgKeyBgWorkerVersion, '2');
+      if (currentVer != targetWorkerVer) {
+        await storage.setRaw(ttgKeyBgWorkerVersion, targetWorkerVer);
       }
     } catch (_) {
       // Never block app startup if background scheduler is unavailable.

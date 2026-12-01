@@ -88,6 +88,7 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   // Stack indices: 0 = Dashboard, 1 = Invoices, 2 = Clerks, 3 = More.
   late int _tabIndex;
+  late final Set<int> _mountedTabs;
   bool _vmsInitialized = false;
   StreamSubscription<String?>? _notifTapSub;
 
@@ -117,6 +118,7 @@ class _AppShellState extends State<AppShell> {
   void initState() {
     super.initState();
     _tabIndex = widget.initialTabIndex.clamp(0, 3);
+    _mountedTabs = <int>{_tabIndex};
     _notifTapSub = FlutterLocalOverdueNotificationGateway.onNotificationTap
         .listen(_handleNotificationTapPayload);
   }
@@ -195,6 +197,13 @@ class _AppShellState extends State<AppShell> {
     if (widget.reportsViewModel == null) {
       _ownedReportsVm = ReportsViewModel(vault: vault);
     }
+    // Hydrate pending clerk badge & banner count immediately even while the
+    // Clerks tab widget remains lazily unmounted until opened.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(_clerkVm.loadSubmissions());
+      }
+    });
   }
 
   @override
@@ -228,7 +237,10 @@ class _AppShellState extends State<AppShell> {
       }
       return;
     }
-    setState(() => _tabIndex = clamped);
+    setState(() {
+      _mountedTabs.add(clamped);
+      _tabIndex = clamped;
+    });
     if (clamped == 2) {
       _clerkVm.loadSubmissions();
     }
@@ -744,85 +756,80 @@ class _AppShellState extends State<AppShell> {
         }
       },
       child: Scaffold(
-        body: TweenAnimationBuilder<double>(
-          key: ValueKey(_tabIndex),
-          tween: Tween(begin: 0, end: 1),
-          duration: AppMotion.standard,
-          curve: AppMotion.standardCurve,
-          builder: (context, value, child) {
-            return Opacity(
-              opacity: value,
-              child: Transform.translate(
-                offset: Offset(0, (1 - value) * 6),
-                child: child,
-              ),
-            );
-          },
-          child: IndexedStack(
-            index: _tabIndex,
-            children: [
-              HeroMode(
-                enabled: _tabIndex == 0,
-                child: DashboardScreen(
-                  viewModel: _dashboardVm,
-                  updateService: updateService,
-                  updateManifestUrl: widget.updateManifestUrl,
-                  autoInitialize: widget.autoInitializeDashboard,
-                  signatureImagePicker: widget.signatureImagePicker,
-                  onOpenClerkInbox: () => _selectTab(2),
-                  onOpenInvoicesTab: () => _selectTab(1),
-                  onOpenExpensesHub: (tabIndex) =>
-                      _openExpensesHub(initialTabIndex: tabIndex),
-                  onOpenStatements: _openStatements,
-                  onOpenKraTaxCenter: _openKraTaxCenter,
-                  onOpenReports: _openReports,
-                  onOpenDocumentStudio: _openDocumentStudio,
-                  onOpenInvoice: (inv) => _openInvoiceDetailById(inv.id),
-                  onCreateInvoice: () => _openInvoiceEditor(),
-                  onSignedOut: widget.onSignedOut,
-                ),
-              ),
-              HeroMode(
-                enabled: _tabIndex == 1,
-                child: InvoicesListScreen(
-                  viewModel: _invoicesVm,
-                  onOpenScanner: _openDocketScannerForInvoice,
-                  onOpenRecycleBin: _openRecycleBin,
-                  onCreateInvoice: () => _openInvoiceEditor(),
-                  onViewInvoice: (inv) => _openInvoiceDetailById(inv.id),
-                ),
-              ),
-              HeroMode(
-                enabled: _tabIndex == 2,
-                child: ClerkSubmissionsScreen(
-                  viewModel: _clerkVm,
-                  onInspectInvoice: _openInvoiceDetailById,
-                  onInvoiceApproved: (invoice) {
-                    _openInvoiceDetailById(invoice.id);
-                  },
-                ),
-              ),
-              HeroMode(
-                enabled: _tabIndex == 3,
-                child: _MoreHubScreen(
-                  dashboardViewModel: _dashboardVm,
-                  onOpenRestaurants: _openRestaurants,
-                  onOpenPriceLists: _openPriceLists,
-                  onOpenExpenses: _openExpensesHub,
-                  onOpenReports: _openReports,
-                  onOpenStatements: () => _openStatements(),
-                  onOpenDocumentStudio: _openDocumentStudio,
-                  onOpenPersonalVault: _openPersonalVault,
-                  onOpenKraTaxCenter: _openKraTaxCenter,
-                  onOpenRecycleBin: _openRecycleBin,
-                  onCheckUpdates: _openUpdateChecker,
-                  onOpenSignature: _openSignatureScanner,
-                  onExportExcel: _dashboardVm.exportFullExcel,
-                  onSignOut: _confirmAndSignOut,
-                ),
-              ),
-            ],
-          ),
+        // Direct IndexedStack with lazy per-tab mounting avoids wrapping the
+        // full widget tree in an Opacity saveLayer() on every tab switch.
+        body: IndexedStack(
+          index: _tabIndex,
+          children: [
+            _mountedTabs.contains(0)
+                ? HeroMode(
+                    enabled: _tabIndex == 0,
+                    child: DashboardScreen(
+                      viewModel: _dashboardVm,
+                      updateService: updateService,
+                      updateManifestUrl: widget.updateManifestUrl,
+                      autoInitialize: widget.autoInitializeDashboard,
+                      signatureImagePicker: widget.signatureImagePicker,
+                      onOpenClerkInbox: () => _selectTab(2),
+                      onOpenInvoicesTab: () => _selectTab(1),
+                      onOpenExpensesHub: (tabIndex) =>
+                          _openExpensesHub(initialTabIndex: tabIndex),
+                      onOpenStatements: _openStatements,
+                      onOpenKraTaxCenter: _openKraTaxCenter,
+                      onOpenReports: _openReports,
+                      onOpenDocumentStudio: _openDocumentStudio,
+                      onOpenInvoice: (inv) => _openInvoiceDetailById(inv.id),
+                      onCreateInvoice: () => _openInvoiceEditor(),
+                      onSignedOut: widget.onSignedOut,
+                    ),
+                  )
+                : const SizedBox.shrink(),
+            _mountedTabs.contains(1)
+                ? HeroMode(
+                    enabled: _tabIndex == 1,
+                    child: InvoicesListScreen(
+                      viewModel: _invoicesVm,
+                      onOpenScanner: _openDocketScannerForInvoice,
+                      onOpenRecycleBin: _openRecycleBin,
+                      onCreateInvoice: () => _openInvoiceEditor(),
+                      onViewInvoice: (inv) => _openInvoiceDetailById(inv.id),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+            _mountedTabs.contains(2)
+                ? HeroMode(
+                    enabled: _tabIndex == 2,
+                    child: ClerkSubmissionsScreen(
+                      viewModel: _clerkVm,
+                      onInspectInvoice: _openInvoiceDetailById,
+                      onInvoiceApproved: (invoice) {
+                        _openInvoiceDetailById(invoice.id);
+                      },
+                    ),
+                  )
+                : const SizedBox.shrink(),
+            _mountedTabs.contains(3)
+                ? HeroMode(
+                    enabled: _tabIndex == 3,
+                    child: _MoreHubScreen(
+                      dashboardViewModel: _dashboardVm,
+                      onOpenRestaurants: _openRestaurants,
+                      onOpenPriceLists: _openPriceLists,
+                      onOpenExpenses: _openExpensesHub,
+                      onOpenReports: _openReports,
+                      onOpenStatements: () => _openStatements(),
+                      onOpenDocumentStudio: _openDocumentStudio,
+                      onOpenPersonalVault: _openPersonalVault,
+                      onOpenKraTaxCenter: _openKraTaxCenter,
+                      onOpenRecycleBin: _openRecycleBin,
+                      onCheckUpdates: _openUpdateChecker,
+                      onOpenSignature: _openSignatureScanner,
+                      onExportExcel: _dashboardVm.exportFullExcel,
+                      onSignOut: _confirmAndSignOut,
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ],
         ),
         bottomNavigationBar: NavigationBar(
           key: const Key('app_navigation_bar'),

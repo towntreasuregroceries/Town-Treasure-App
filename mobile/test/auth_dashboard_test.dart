@@ -1034,8 +1034,8 @@ void main() {
         1,
       );
 
-      // Re-checking within 12h interval skips network call unless forced.
-      now = now.add(const Duration(hours: 2));
+      // Re-checking within 1h interval skips network call unless forced.
+      now = now.add(const Duration(minutes: 30));
       await vm.runSilentUpdateCheck();
       expect(updateService.checkCalls, 1);
 

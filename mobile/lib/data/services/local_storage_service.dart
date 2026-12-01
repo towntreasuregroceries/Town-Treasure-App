@@ -1,10 +1,54 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+
+Future<String> _encryptSqlValueIsolate(
+  ({String plainText, Uint8List keyBytes}) req,
+) async {
+  final aes = AesGcm.with256bits();
+  final nonce = aes.newNonce();
+  final box = await aes.encrypt(
+    utf8.encode(req.plainText),
+    secretKey: SecretKey(req.keyBytes),
+    nonce: nonce,
+  );
+  final macBytes = box.mac.bytes;
+  const ivLen = 12;
+  const macLen = 16;
+  final combined = Uint8List(ivLen + box.cipherText.length + macLen);
+  combined.setRange(0, ivLen, nonce);
+  combined.setRange(ivLen, ivLen + box.cipherText.length, box.cipherText);
+  combined.setRange(ivLen + box.cipherText.length, combined.length, macBytes);
+  return '${LocalStorageService.encryptedRowPrefix}${base64Encode(combined)}';
+}
+
+Future<String?> _decryptSqlValueIsolate(
+  ({String b64, Uint8List keyBytes}) req,
+) async {
+  const ivLen = 12;
+  const macLen = 16;
+  try {
+    final bytes = base64Decode(req.b64);
+    if (bytes.length < ivLen + macLen) return null;
+    final aes = AesGcm.with256bits();
+    final nonce = bytes.sublist(0, ivLen);
+    final cipherText = bytes.sublist(ivLen, bytes.length - macLen);
+    final mac = Mac(bytes.sublist(bytes.length - macLen));
+    final plainBytes = await aes.decrypt(
+      SecretBox(cipherText, nonce: nonce, mac: mac),
+      secretKey: SecretKey(req.keyBytes),
+    );
+    return utf8.decode(plainBytes);
+  } catch (_) {
+    return null;
+  }
+}
 
 /// Abstraction over secure key-value storage for testability.
 abstract class SecureKeyStore {
@@ -209,6 +253,12 @@ class LocalStorageService {
     return openDatabase(
       fullPath,
       version: 1,
+      onConfigure: (db) async {
+        try {
+          await db.rawQuery('PRAGMA busy_timeout = 5000');
+          await db.rawQuery('PRAGMA journal_mode = WAL');
+        } catch (_) {}
+      },
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE IF NOT EXISTS kv_store (
@@ -281,8 +331,20 @@ class LocalStorageService {
     return SecretKey(freshBytes);
   }
 
+  static const int _isolateOffloadBytes = 24 * 1024;
+
+  bool get _canOffloadIsolate =>
+      !kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST');
+
   Future<String> _encryptSqlValue(String plainText) async {
     final secretKey = await _getOrCreateLocalDbKey();
+    if (_canOffloadIsolate && plainText.length >= _isolateOffloadBytes) {
+      final keyBytes = Uint8List.fromList(await secretKey.extractBytes());
+      return compute(
+        _encryptSqlValueIsolate,
+        (plainText: plainText, keyBytes: keyBytes),
+      );
+    }
     final nonce = _localAesGcm.newNonce();
     final box = await _localAesGcm.encrypt(
       utf8.encode(plainText),
@@ -303,9 +365,16 @@ class LocalStorageService {
     }
     final b64 = storedValue.substring(encryptedRowPrefix.length);
     try {
+      final secretKey = await _getOrCreateLocalDbKey();
+      if (_canOffloadIsolate && b64.length >= _isolateOffloadBytes) {
+        final keyBytes = Uint8List.fromList(await secretKey.extractBytes());
+        return await compute(
+          _decryptSqlValueIsolate,
+          (b64: b64, keyBytes: keyBytes),
+        );
+      }
       final bytes = base64Decode(b64);
       if (bytes.length < _ivLength + _macLength) return null;
-      final secretKey = await _getOrCreateLocalDbKey();
       final nonce = bytes.sublist(0, _ivLength);
       final cipherText = bytes.sublist(_ivLength, bytes.length - _macLength);
       final mac = Mac(bytes.sublist(bytes.length - _macLength));

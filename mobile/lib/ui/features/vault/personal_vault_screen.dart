@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -464,7 +465,7 @@ class _PersonalVaultScreenState extends State<PersonalVaultScreen> {
                             key: const Key('btn_vault_pick_file'),
                             onPressed: isPacking ? null : attachFile,
                             icon: const Icon(Icons.upload_file_outlined, size: 18),
-                            label: const Text('Upload PDF / File'),
+                            label: const Text('Upload Any File'),
                           ),
                           OutlinedButton.icon(
                             key: const Key('btn_vault_scan_camera'),
@@ -636,7 +637,7 @@ class _PersonalVaultScreenState extends State<PersonalVaultScreen> {
             buildPdf: (_) async => plainBytes,
           ),
         );
-      } else {
+      } else if (doc.isImage) {
         await showDialog<void>(
           context: context,
           builder: (ctx) => Dialog.fullscreen(
@@ -664,6 +665,94 @@ class _PersonalVaultScreenState extends State<PersonalVaultScreen> {
                 minScale: 0.8,
                 maxScale: 4.0,
                 child: Center(child: Image.memory(plainBytes)),
+              ),
+            ),
+          ),
+        );
+      } else {
+        // Generic decrypted file viewer (e.g. .enc, .jks, .key, .zip, .xlsx, .docx, .txt)
+        final rawFileName = doc.originalFileName.trim().isNotEmpty
+            ? doc.originalFileName.trim()
+            : '${doc.title.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')}.bin';
+        final safeFileName =
+            rawFileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+        final sizeKb = (plainBytes.length / 1024).toStringAsFixed(1);
+        await showModalBottomSheet<void>(
+          context: context,
+          backgroundColor: AppTheme.surfaceCard,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          builder: (ctx) => SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const CircleAvatar(
+                        backgroundColor: AppTheme.sageTint,
+                        foregroundColor: AppTheme.forestGreenDeep,
+                        child: Icon(Icons.insert_drive_file_outlined),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              doc.title,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.slateInk,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '$safeFileName · $sizeKb KB',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.slateMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: () async {
+                      final dir = await getTemporaryDirectory();
+                      final tmp = File('${dir.path}/$safeFileName');
+                      await tmp.writeAsBytes(plainBytes, flush: true);
+                      await AppLockGuard.runWithoutRelock(
+                        () => OpenFilex.open(tmp.path),
+                      );
+                    },
+                    icon: const Icon(Icons.open_in_new_outlined),
+                    label: const Text('Open File'),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final dir = await getTemporaryDirectory();
+                      final tmp = File('${dir.path}/$safeFileName');
+                      await tmp.writeAsBytes(plainBytes, flush: true);
+                      await AppLockGuard.runWithoutRelock(
+                        () => Share.shareXFiles([XFile(tmp.path)], text: doc.title),
+                      );
+                    },
+                    icon: const Icon(Icons.share_outlined),
+                    label: const Text('Export / Share Copy'),
+                  ),
+                ],
               ),
             ),
           ),
