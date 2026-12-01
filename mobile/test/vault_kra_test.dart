@@ -1015,6 +1015,28 @@ void main() {
         expect(find.byKey(const Key('btn_restore_vault_key')), findsNothing);
       },
     );
+
+    test('VaultSettings.personalDocuments excludes invoice POD stamp evidence', () {
+      const settings = VaultSettings();
+      final updated = settings.withPersonalDocuments(const [
+        PersonalDocument(
+          id: 'pod_inv_12345',
+          title: 'POD Evidence — TTG-1001 (Serena Hotel)',
+          category: PersonalDocCategory.other,
+          mimeType: 'image/jpeg',
+        ),
+        PersonalDocument(
+          id: 'doc_kra_pin',
+          title: 'KRA PIN Certificate',
+          category: PersonalDocCategory.kraTax,
+          mimeType: 'application/pdf',
+        ),
+      ]);
+
+      expect(updated.allPersonalDocumentsRaw.length, 2);
+      expect(updated.personalDocuments.length, 1);
+      expect(updated.personalDocuments.first.id, 'doc_kra_pin');
+    });
   });
 }
 

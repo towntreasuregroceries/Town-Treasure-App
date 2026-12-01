@@ -94,9 +94,12 @@ class VaultSettings {
   }
 
   /// Returns active (non-deleted) personal document metadata sorted newest first.
+  /// Excludes internal invoice POD stamp evidence (`pod_*`), which stays
+  /// attached privately to its invoice rather than cluttering Personal Documents.
   List<PersonalDocument> get personalDocuments {
-    final list =
-        allPersonalDocumentsRaw.where((d) => !d.isDeleted).toList();
+    final list = allPersonalDocumentsRaw
+        .where((d) => !d.isDeleted && !d.isInvoicePodEvidence)
+        .toList();
     list.sort((a, b) {
       final expA = a.parsedExpiryDate;
       final expB = b.parsedExpiryDate;

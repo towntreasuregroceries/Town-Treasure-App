@@ -249,14 +249,8 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
               ? workerUrl
               : PersonalVaultService.defaultWorkerUrl,
         );
-        final nextDocs = List<PersonalDocument>.from(
-          vault.settings.allPersonalDocumentsRaw,
-        )..removeWhere((d) => d.id == savedMeta.id);
-        nextDocs.insert(0, savedMeta);
-        await vault.setSettings(
-          vault.settings.withPersonalDocuments(nextDocs),
-          sync: false,
-        );
+        // Keep the encrypted POD evidence linked privately to the invoice
+        // (`clientPodDocId`) without adding it to the owner's Personal Documents vault.
         uploadedDocId = savedMeta.id;
       }
     } catch (_) {

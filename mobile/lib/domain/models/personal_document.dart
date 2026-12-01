@@ -65,6 +65,8 @@ class PersonalDocument {
   final String? deletedAt;
 
   bool get isDeleted => deletedAt != null && deletedAt!.isNotEmpty;
+  bool get isInvoicePodEvidence =>
+      id.startsWith('pod_') || title.startsWith('POD Evidence — ');
   bool get isPdf =>
       mimeType.toLowerCase().contains('pdf') ||
       originalFileName.toLowerCase().endsWith('.pdf');
