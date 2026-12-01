@@ -17,3 +17,6 @@ recovered_*.json
 /backups/
 .env
 .env.*
+*.jks
+mobile/android/app/town-treasure-ota-ed25519.key
+mobile/android/key.properties

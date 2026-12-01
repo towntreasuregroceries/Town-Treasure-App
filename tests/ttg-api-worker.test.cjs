@@ -202,6 +202,20 @@ function createFakeD1() {
           return { results: r && r.owner_user_id === a[1] ? [{ pod_r2_key: r.pod_r2_key }] : [] };
         }
 
+        // atomic pre-flight rate limit upsert (RETURNING submissions)
+        if (sql.startsWith('INSERT INTO clerk_rate_limits') && sql.includes('RETURNING submissions')) {
+          const key = `${a[0]}|${a[1]}`;
+          const cur = clerkRateLimits.get(key);
+          const next = (cur?.submissions ?? 0) + 1;
+          clerkRateLimits.set(key, {
+            invite_id: a[0],
+            hour_bucket: a[1],
+            submissions: next,
+            updated_at: a[2],
+          });
+          return { results: [{ submissions: next }] };
+        }
+
         throw new Error(`Unhandled D1 ALL/FIRST query in test fake: ${sql}`);
       },
       async run() {
@@ -362,7 +376,11 @@ function createFakeD1() {
           const r = stagedInvoices.get(id);
           if (!r) return { meta: { changes: 0 } };
           if (sql.includes("status = 'pending', rejection_reason = ''")) {
-            if (r.owner_user_id !== a[idIdx + 1] || r.submitted_by_invite_id !== a[idIdx + 2] || r.status !== 'rejected') {
+            const allowPending = sql.includes("status IN ('pending', 'rejected')");
+            const statusOk = allowPending
+              ? (r.status === 'pending' || r.status === 'rejected')
+              : r.status === 'rejected';
+            if (r.owner_user_id !== a[idIdx + 1] || r.submitted_by_invite_id !== a[idIdx + 2] || !statusOk) {
               return { meta: { changes: 0 } };
             }
             Object.assign(r, {
@@ -466,6 +484,7 @@ test('ttg-api vault CAS create, conflict detection, read, and history archive', 
     STORAGE: storage,
     SUPABASE_URL: 'https://example.supabase.co',
     SUPABASE_ANON_KEY: 'anon',
+    ALLOWED_OWNER_IDS: 'owner-1',
   };
   const authFetch = makeFakeAuthFetch({
     'jwt-vero': { id: 'owner-1', email: 'vero@example.com', user_metadata: { full_name: 'Veronica' } },
@@ -556,6 +575,7 @@ test('ttg-api /clerk create_invite -> submit -> idempotency -> owner approve & r
     STORAGE: storage,
     SUPABASE_URL: 'https://example.supabase.co',
     SUPABASE_ANON_KEY: 'anon',
+    ALLOWED_OWNER_IDS: 'owner-1',
   };
   const authFetch = makeFakeAuthFetch({
     'jwt-vero': { id: 'owner-1', email: 'vero@example.com', user_metadata: { full_name: 'Veronica' } },
@@ -916,6 +936,7 @@ test('ttg-api POD stamp: clerk submits client_pod_stamp -> owner list shows meta
     STORAGE: storage,
     SUPABASE_URL: 'https://example.supabase.co',
     SUPABASE_ANON_KEY: 'anon',
+    ALLOWED_OWNER_IDS: 'owner-1',
   };
   const authFetch = makeFakeAuthFetch({
     'jwt-vero': { id: 'owner-1', email: 'vero@example.com', user_metadata: { full_name: 'Veronicah' } },
@@ -1018,11 +1039,13 @@ test('ttg-api POST /stamp/locate: supports Owner Bearer and Clerk invite_token, 
     STORAGE: storage,
     SUPABASE_URL: 'https://example.supabase.co',
     SUPABASE_ANON_KEY: 'anon',
+    ALLOWED_OWNER_IDS: 'owner-1',
     GEMINI_API_KEY: 'fake-gemini-secret-key',
   };
 
   let geminiCalls = 0;
   let lastGeminiUrl = '';
+  let lastGeminiHeaders = {};
   const combinedFetch = async (url, init) => {
     const s = String(url);
     if (s.includes('/auth/v1/user')) {
@@ -1038,6 +1061,7 @@ test('ttg-api POST /stamp/locate: supports Owner Bearer and Clerk invite_token, 
     if (s.includes('generativelanguage.googleapis.com')) {
       geminiCalls++;
       lastGeminiUrl = s;
+      lastGeminiHeaders = init?.headers || {};
       return new Response(
         JSON.stringify({
           candidates: [
@@ -1105,7 +1129,9 @@ test('ttg-api POST /stamp/locate: supports Owner Bearer and Clerk invite_token, 
   assert.equal(ownerJson.shape, 'oval');
   assert.equal(ownerJson.receiver_or_user, 'USER FSN');
   assert.equal(ownerJson.has_printed_form_underneath, true);
-  assert.match(lastGeminiUrl, /gemini-3\.5-flash-lite:generateContent/);
+  assert.match(lastGeminiUrl, /gemini-3\.5-flash-lite:generateContent$/);
+  assert.equal(lastGeminiUrl.includes('?key='), false);
+  assert.equal(lastGeminiHeaders['x-goog-api-key'], 'fake-gemini-secret-key');
 
   // Create valid Clerk invite and call /stamp/locate with invite_token (no Bearer header)
   const invRes = await handleApiRequest(
@@ -1145,4 +1171,219 @@ test('ttg-api POST /stamp/locate: supports Owner Bearer and Clerk invite_token, 
     combinedFetch,
   );
   assert.equal(noKeyRes.status, 503);
+});
+
+test('ttg-api v1.2.17 hardening: fail-closed allowlist, stagedId traversal block, POST /ai/vision proxy, and Clerk pending-docket editing', async () => {
+  const { handleApiRequest } = await loadTtgApiWorker();
+  const db = createFakeD1();
+  const storage = createFakeR2Bucket();
+  const env = {
+    DB: db,
+    STORAGE: storage,
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_ANON_KEY: 'anon',
+    ALLOWED_OWNER_IDS: 'owner-1',
+    GEMINI_API_KEY: 'fake-server-secret',
+  };
+
+  let visionReqHeaders = null;
+  let visionReqUrl = '';
+  const combinedFetch = async (url, init) => {
+    const s = String(url);
+    if (s.includes('/auth/v1/user')) {
+      const auth = init?.headers?.Authorization || init?.headers?.authorization || '';
+      if (auth === 'Bearer jwt-vero') {
+        return new Response(
+          JSON.stringify({ id: 'owner-1', email: 'vero@example.com', user_metadata: { full_name: 'Veronicah' } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ error: 'Invalid' }), { status: 401 });
+    }
+    if (s.includes('generativelanguage.googleapis.com')) {
+      visionReqUrl = s;
+      visionReqHeaders = init?.headers || {};
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      restaurant_name: 'Weston Hotel',
+                      invoice_date: '2026-12-01',
+                      items: [{ desc: 'Roma Tomatoes', qty: 10, unit: 'kgs', price: 120, total: 1200 }],
+                      subtotal: 1200,
+                      delivery_cost: 0,
+                      grand_total: 1200,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${s}`);
+  };
+
+  // 1. Fail closed when owner allowlist is unset
+  const noAllowRes = await handleApiRequest(
+    new Request('https://api.example/vault/revision', {
+      headers: { Authorization: 'Bearer jwt-vero' },
+    }),
+    { ...env, ALLOWED_OWNER_IDS: '', ALLOWED_OWNER_EMAILS: '' },
+    {},
+    combinedFetch,
+  );
+  assert.equal(noAllowRes.status, 503);
+
+  // 2. Reject path traversal stagedId on /staged/:id
+  const badIdRes = await handleApiRequest(
+    new Request('https://api.example/staged/..%2Fvault%2Fowner-1', {
+      method: 'PUT',
+      headers: { Authorization: 'Bearer jwt-vero', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ restaurant_name: 'Bad' }),
+    }),
+    env,
+    {},
+    combinedFetch,
+  );
+  assert.equal(badIdRes.status, 400);
+
+  // 3. Reject invalid PATCH status value
+  const badStatusRes = await handleApiRequest(
+    new Request('https://api.example/staged/stg_valid_001/status', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer jwt-vero', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'hacked' }),
+    }),
+    env,
+    {},
+    combinedFetch,
+  );
+  assert.equal(badStatusRes.status, 400);
+
+  // 4. POST /ai/vision sends x-goog-api-key header (never query param) and returns parsed JSON
+  const sampleImg = `data:image/jpeg;base64,${'A'.repeat(64)}`;
+  const aiRes = await handleApiRequest(
+    new Request('https://api.example/ai/vision', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer jwt-vero', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'docket', images: [sampleImg] }),
+    }),
+    env,
+    {},
+    combinedFetch,
+  );
+  assert.equal(aiRes.status, 200);
+  const aiJson = await aiRes.json();
+  assert.equal(aiJson.ok, true);
+  assert.equal(aiJson.result.restaurant_name, 'Weston Hotel');
+  assert.equal(visionReqUrl.includes('?key='), false);
+  assert.equal(visionReqHeaders['x-goog-api-key'], 'fake-server-secret');
+
+  // 5. Clerk can edit an in-transit (pending) docket before approval, but NOT after owner approval
+  const invRes = await handleApiRequest(
+    new Request('https://api.example/clerk', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer jwt-vero', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'create_invite' }),
+    }),
+    env,
+    {},
+    combinedFetch,
+  );
+  const { token: clerkToken } = await invRes.json();
+
+  const submitRes = await handleApiRequest(
+    new Request('https://api.example/clerk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'submit',
+        invite_token: clerkToken,
+        submission_key: 'sub_pending_edit_0001',
+        docket: {
+          clerk_name: 'Jane',
+          restaurant_name: 'Sarova Stanley',
+          invoice_date: '2026-12-01',
+          items_json: [{ desc: 'Onions', qty: 5, unit: 'kgs', sellPrice: 100 }],
+        },
+      }),
+    }),
+    env,
+    {},
+    combinedFetch,
+  );
+  assert.equal(submitRes.status, 200);
+  const { submission } = await submitRes.json();
+  assert.equal(submission.status, 'pending');
+
+  // Edit while still pending -> 200 OK
+  const editPendingRes = await handleApiRequest(
+    new Request('https://api.example/clerk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'submit',
+        invite_token: clerkToken,
+        submission_key: 'sub_pending_edit_0002',
+        docket: {
+          id: submission.id,
+          clerk_name: 'Jane',
+          restaurant_name: 'Sarova Stanley',
+          invoice_date: '2026-12-01',
+          items_json: [{ desc: 'Onions', qty: 8, unit: 'kgs', sellPrice: 110 }],
+        },
+      }),
+    }),
+    env,
+    {},
+    combinedFetch,
+  );
+  assert.equal(editPendingRes.status, 200);
+  const editedJson = await editPendingRes.json();
+  assert.equal(editedJson.submission.total_sell, 880);
+  assert.equal(editedJson.submission.status, 'pending');
+
+  // Owner approves docket
+  const approveRes = await handleApiRequest(
+    new Request(`https://api.example/staged/${submission.id}/status`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer jwt-vero', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'approved' }),
+    }),
+    env,
+    {},
+    combinedFetch,
+  );
+  assert.equal(approveRes.status, 200);
+
+  // Clerk edit after approval -> 409 Conflict
+  const editAfterApprove = await handleApiRequest(
+    new Request('https://api.example/clerk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'submit',
+        invite_token: clerkToken,
+        submission_key: 'sub_pending_edit_0003',
+        docket: {
+          id: submission.id,
+          clerk_name: 'Jane',
+          restaurant_name: 'Sarova Stanley',
+          invoice_date: '2026-12-01',
+          items_json: [{ desc: 'Onions', qty: 99, unit: 'kgs', sellPrice: 110 }],
+        },
+      }),
+    }),
+    env,
+    {},
+    combinedFetch,
+  );
+  assert.equal(editAfterApprove.status, 409);
 });

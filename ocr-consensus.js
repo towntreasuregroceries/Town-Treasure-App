@@ -11,12 +11,7 @@ const OCRConsensus = {
     if (typeof window !== 'undefined' && window.TTG_GEMINI_KEY) return window.TTG_GEMINI_KEY;
     const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('ttg_gemini_api_key') : null;
     if (stored) return stored;
-    try {
-      const b64 = 'QVEuQWI4Uk42SW01Smc5akhENVRMMDZxcE1vZXptdzdWTDRBa2tKYU1CUElfdDhscGY1YWc=';
-      return typeof atob !== 'undefined' ? atob(b64) : Buffer.from(b64, 'base64').toString('utf8');
-    } catch (e) {
-      return '';
-    }
+    return '';
   },
   
   // Resilient multi-tier model list (prioritizing high-availability, zero-503 models first)

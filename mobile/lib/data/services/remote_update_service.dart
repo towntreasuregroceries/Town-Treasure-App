@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:cryptography/cryptography.dart' as ed;
 import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -17,6 +18,7 @@ class AppUpdateManifest {
     required this.sha256,
     this.releaseNotes = '',
     this.mandatory = false,
+    this.manifestSignature = '',
   });
 
   final String version;
@@ -25,6 +27,11 @@ class AppUpdateManifest {
   final String sha256;
   final String releaseNotes;
   final bool mandatory;
+  final String manifestSignature;
+
+  /// Canonical message string signed with Ed25519 during release publishing.
+  String get canonicalSigningPayload =>
+      'v1|$version|$buildNumber|$apkUrl|${sha256.trim().toLowerCase()}|$mandatory';
 
   factory AppUpdateManifest.fromJson(Map<String, dynamic> json) {
     final version = (json['version'] ?? '').toString().trim();
@@ -48,6 +55,7 @@ class AppUpdateManifest {
       sha256: sha256,
       releaseNotes: (json['releaseNotes'] ?? '').toString(),
       mandatory: json['mandatory'] == true,
+      manifestSignature: (json['manifestSignature'] ?? '').toString().trim(),
     );
   }
 }
@@ -97,12 +105,20 @@ class RemoteUpdateService {
   static const String _expectedGitHubRepoPrefix =
       '/towntreasuregroceries/town-treasure-app/';
 
+  /// Pinned Town Treasure Ed25519 OTA manifest verification public key (32 bytes, base64).
+  static const String defaultManifestPublicKeyBase64 =
+      'alBfXjrsAw2iggYSaqYIH1ew2pbnScWzCMtp4DZASKE=';
+
+  static const int maxRedirects = 5;
+
   RemoteUpdateService({
     http.Client? httpClient,
     PackageVersionProvider? versionProvider,
     TempDirProvider? tempDirProvider,
     ApkFileOpener? apkOpener,
     Set<String>? allowedApkHosts,
+    String? manifestPublicKeyBase64,
+    bool? requireManifestSignature,
   })  : _httpClient = httpClient ?? http.Client(),
         _versionProvider = versionProvider ?? _defaultVersionProvider,
         _tempDirProvider = tempDirProvider ?? getTemporaryDirectory,
@@ -110,13 +126,44 @@ class RemoteUpdateService {
         _allowedApkHosts = (allowedApkHosts ?? defaultAllowedApkHosts)
             .map((h) => h.trim().toLowerCase())
             .where((h) => h.isNotEmpty)
-            .toSet();
+            .toSet(),
+        _manifestPublicKeyBase64 =
+            manifestPublicKeyBase64 ?? defaultManifestPublicKeyBase64,
+        _requireManifestSignature = requireManifestSignature ??
+            !Platform.environment.containsKey('FLUTTER_TEST');
 
   final http.Client _httpClient;
   final PackageVersionProvider _versionProvider;
   final TempDirProvider _tempDirProvider;
   final ApkFileOpener _apkOpener;
   final Set<String> _allowedApkHosts;
+  final String _manifestPublicKeyBase64;
+  final bool _requireManifestSignature;
+
+  /// Verifies the detached Ed25519 signature over `manifest.canonicalSigningPayload`.
+  static Future<bool> verifyManifestSignature(
+    AppUpdateManifest manifest, {
+    String publicKeyBase64 = defaultManifestPublicKeyBase64,
+  }) async {
+    final sigB64 = manifest.manifestSignature.trim();
+    if (sigB64.isEmpty) return false;
+    try {
+      final pubBytes = base64Decode(publicKeyBase64.trim());
+      final sigBytes = base64Decode(sigB64);
+      if (pubBytes.length != 32 || sigBytes.length != 64) return false;
+      final algorithm = ed.Ed25519();
+      final publicKey = ed.SimplePublicKey(
+        pubBytes,
+        type: ed.KeyPairType.ed25519,
+      );
+      return await algorithm.verify(
+        utf8.encode(manifest.canonicalSigningPayload),
+        signature: ed.Signature(sigBytes, publicKey: publicKey),
+      );
+    } catch (_) {
+      return false;
+    }
+  }
 
   static Future<({String version, int buildNumber})> _defaultVersionProvider() async {
     final info = await PackageInfo.fromPlatform();
@@ -231,6 +278,17 @@ class RemoteUpdateService {
       manifest.apkUrl,
       allowedHosts: _allowedApkHosts,
     );
+    if (_requireManifestSignature || manifest.manifestSignature.isNotEmpty) {
+      final validSig = await verifyManifestSignature(
+        manifest,
+        publicKeyBase64: _manifestPublicKeyBase64,
+      );
+      if (!validSig) {
+        throw const ApkVerificationException(
+          'Update manifest failed digital signature verification.',
+        );
+      }
+    }
 
     final isNewer = manifest.buildNumber > current.buildNumber ||
         _compareSemver(manifest.version, current.version) > 0;
@@ -248,21 +306,55 @@ class RemoteUpdateService {
     return crypto.sha256.convert(bytes).toString().toLowerCase();
   }
 
-  /// Downloads the APK from `manifest.apkUrl`, verifies SHA-256 against
+  /// Downloads the APK from `manifest.apkUrl`, validating every HTTPS redirect
+  /// hop against the allowlisted GitHub release hosts, verifies SHA-256 against
   /// `manifest.sha256`, deletes corrupt files, and returns the verified `File`.
   Future<File> downloadAndVerifyApk(
     AppUpdateManifest manifest, {
     void Function(int receivedBytes, int totalBytes)? onProgress,
   }) async {
-    final uri = validateTrustedHttpsUrl(
+    var currentUri = validateTrustedHttpsUrl(
       manifest.apkUrl,
       allowedHosts: _allowedApkHosts,
     );
-    final request = http.Request('GET', uri);
-    final streamed = await _httpClient.send(request);
-    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+    http.StreamedResponse? streamed;
+    for (var hop = 0; hop <= maxRedirects; hop++) {
+      final request = http.Request('GET', currentUri)..followRedirects = false;
+      final resp = await _httpClient.send(request);
+      final isRedirect = resp.statusCode == 301 ||
+          resp.statusCode == 302 ||
+          resp.statusCode == 303 ||
+          resp.statusCode == 307 ||
+          resp.statusCode == 308;
+      if (isRedirect) {
+        final location = (resp.headers['location'] ?? '').trim();
+        await resp.stream.drain<void>().catchError((_) {});
+        if (location.isEmpty) {
+          throw const ApkVerificationException(
+            'APK download redirect missing Location header.',
+          );
+        }
+        if (hop == maxRedirects) {
+          throw const ApkVerificationException(
+            'APK download exceeded maximum allowed redirects.',
+          );
+        }
+        final resolved = currentUri.resolve(location);
+        currentUri = validateTrustedHttpsUrl(
+          resolved.toString(),
+          allowedHosts: _allowedApkHosts,
+        );
+        continue;
+      }
+      streamed = resp;
+      break;
+    }
+
+    if (streamed == null ||
+        streamed.statusCode < 200 ||
+        streamed.statusCode >= 300) {
       throw ApkVerificationException(
-        'APK download failed with status ${streamed.statusCode}.',
+        'APK download failed with status ${streamed?.statusCode ?? 0}.',
       );
     }
 

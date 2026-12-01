@@ -478,13 +478,14 @@ void main() {
       expect(calledUrls[0], contains(OcrConsensusService.models[0]));
       expect(calledUrls[1], contains(OcrConsensusService.models[1]));
       expect(calledUrls[2], contains(OcrConsensusService.models[2]));
+      expect(calledUrls.every((u) => !u.contains('?key=')), isTrue);
 
-      final safety = sentPayloads.first['safetySettings'] as List<dynamic>;
-      expect(safety.length, 5);
-      expect(
-        safety.every((s) => (s as Map)['threshold'] == 'BLOCK_NONE'),
-        isTrue,
-      );
+      expect(sentPayloads.first['safetySettings'], isNull);
+      final sysInstruction =
+          sentPayloads.first['systemInstruction'] as Map<String, dynamic>;
+      final sysText =
+          ((sysInstruction['parts'] as List).first as Map)['text'].toString();
+      expect(sysText, contains('SECURITY RULE'));
 
       expect(result.confidence, 99);
       expect(result.enginesUsed, contains('Town Treasure Optical Engine'));

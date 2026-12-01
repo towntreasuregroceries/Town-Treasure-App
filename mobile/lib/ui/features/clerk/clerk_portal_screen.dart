@@ -119,6 +119,7 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
   String _selectedRestaurant = '';
   String? _editingDocketId;
   String? _editingRejectionReason;
+  bool _editingPendingDocket = false;
   bool _isRunningOcr = false;
   String _ocrStatus = '';
   bool _isSubmitting = false;
@@ -430,11 +431,14 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
       }
 
       final isResubmit = _editingDocketId != null;
+      final wasPendingEdit = _editingPendingDocket;
       _resetForm(clearEditingOnly: false);
       setState(() => _lastSubmittedRecord = result.savedDocket);
       _showSnack(
         isResubmit
-            ? 'Corrected docket resubmitted to ${widget.viewModel.inviteOwnerName}.'
+            ? (wasPendingEdit
+                ? 'Updated sent docket for ${widget.viewModel.inviteOwnerName}\'s review.'
+                : 'Corrected docket resubmitted to ${widget.viewModel.inviteOwnerName}.')
             : 'Docket submitted to ${widget.viewModel.inviteOwnerName}\'s review queue.',
       );
     } finally {
@@ -574,6 +578,8 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
 
       _editingDocketId = full.id;
       _editingRejectionReason = full.rejectionReason;
+      _editingPendingDocket = full.isPending;
+      await widget.viewModel.resetClerkSubmissionKey();
       if (_restaurantOptions.any(
         (r) => r.toLowerCase() == full.restaurantName.toLowerCase(),
       )) {
@@ -623,7 +629,9 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
 
       setState(() {});
       _showSnack(
-        'Loaded ${full.restaurantName} for correction. Make changes and tap Resubmit.',
+        full.isPending
+            ? 'Loaded ${full.restaurantName} for editing. Update details and tap Save Changes.'
+            : 'Loaded ${full.restaurantName} for correction. Make changes and tap Resubmit.',
       );
     } catch (e) {
       if (mounted) _showSnack('Error loading docket: $e', color: AppTheme.danger);
@@ -682,6 +690,7 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
   }) {
     _editingDocketId = null;
     _editingRejectionReason = null;
+    _editingPendingDocket = false;
     if (!clearEditingOnly) {
       _photoPages.clear();
       _podStampDataUri = null;
@@ -998,15 +1007,19 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Editing Returned Docket',
-                          style: TextStyle(
+                        Text(
+                          _editingPendingDocket
+                              ? 'Editing Sent Docket (Awaiting Review)'
+                              : 'Editing Returned Docket',
+                          style: const TextStyle(
                             fontWeight: FontWeight.w700,
                             color: AppTheme.warning,
                           ),
                         ),
                         Text(
-                          'Reviewer feedback: "${_editingRejectionReason?.isNotEmpty == true ? _editingRejectionReason : 'Correction requested'}"',
+                          _editingPendingDocket
+                              ? 'Changes save directly while this docket is still awaiting owner approval.'
+                              : 'Reviewer feedback: "${_editingRejectionReason?.isNotEmpty == true ? _editingRejectionReason : 'Correction requested'}"',
                           style: const TextStyle(fontSize: 12),
                         ),
                       ],
@@ -1825,7 +1838,9 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
                             : (!vm.canSubmitWithToken
                                 ? 'Pair Valid Token Required to Send'
                                 : (_editingDocketId != null
-                                    ? 'Resubmit Corrected Docket for Approval'
+                                    ? (_editingPendingDocket
+                                        ? 'Save Changes to Sent Docket'
+                                        : 'Resubmit Corrected Docket for Approval')
                                     : 'Submit Docket for ${vm.inviteOwnerName}\'s Approval')),
                       ),
                     ),
@@ -2152,11 +2167,16 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
                               icon: const Icon(Icons.qr_code_2_outlined,
                                   size: 18),
                             ),
-                            if (item.isRejected)
+                            if (item.isPending || item.isRejected)
                               FilledButton.icon(
+                                key: Key('btn_clerk_edit_docket_${item.id}'),
                                 onPressed: () => _editReturnedDocket(item),
                                 icon: const Icon(Icons.edit_outlined, size: 16),
-                                label: const Text('Edit & Resubmit'),
+                                label: Text(
+                                  item.isPending
+                                      ? 'Edit Docket'
+                                      : 'Edit & Resubmit',
+                                ),
                               ),
                             const SizedBox(width: 6),
                             IconButton(

@@ -41,8 +41,16 @@ Future<void> main() async {
     localStorage: localStorageService,
     vaultRepository: vaultRepository,
   );
-  final ocrService = OcrConsensusService();
-  final duplicateDetectorService = DuplicateDetectorService();
+  Future<String?> readClerkInviteToken() =>
+      localStorageService.getRaw(ClerkViewModel.keyClerkInviteToken);
+  final ocrService = OcrConsensusService(
+    authGateway: supabaseService,
+    clerkInviteTokenProvider: readClerkInviteToken,
+  );
+  final duplicateDetectorService = DuplicateDetectorService(
+    authGateway: supabaseService,
+    clerkInviteTokenProvider: readClerkInviteToken,
+  );
   final remoteUpdateService = RemoteUpdateService();
 
   final clerkViewModel = ClerkViewModel(

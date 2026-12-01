@@ -58,8 +58,10 @@ Future<void> main() async {
     vaultRepository: vaultRepository,
   );
   final remoteUpdateService = RemoteUpdateService();
-  final ocrService = OcrConsensusService();
-  final duplicateDetectorService = DuplicateDetectorService();
+  final ocrService = OcrConsensusService(authGateway: supabaseService);
+  final duplicateDetectorService = DuplicateDetectorService(
+    authGateway: supabaseService,
+  );
 
   await BackgroundUpdateWorker.initializeAndSchedule(
     localStorage: localStorageService,

@@ -177,8 +177,10 @@ class AuthRepository extends ChangeNotifier {
     if (user == null || email == null || email.isEmpty) {
       throw StateError('Not authenticated.');
     }
-    if (newPassword.length < 6) {
-      throw ArgumentError('New password must be at least 6 characters long.');
+    if (newPassword.length < 12) {
+      throw ArgumentError(
+        'New password must be at least 12 characters long for strong vault protection.',
+      );
     }
 
     await _supabase.signInWithPassword(email, currentPassword);

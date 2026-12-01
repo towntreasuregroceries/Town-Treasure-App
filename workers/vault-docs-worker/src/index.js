@@ -1,21 +1,36 @@
 const MAX_DOC_BYTES = 25 * 1024 * 1024; // 25 MiB encrypted payload cap
 const MIN_AES_GCM_BYTES = 29; // [12B IV] + [>=1B ciphertext] + [16B auth tag]
 const DOC_ID_PATTERN = /^[A-Za-z0-9_-]{4,80}$/;
+const DEFAULT_ALLOWED_ORIGIN = 'https://towntreasuregroceries.github.io';
 
-function corsHeaders(extra = {}) {
+function resolveAllowedOrigin(request, env = null) {
+  const origin = request?.headers?.get('Origin')?.trim() || '';
+  if (!origin) return DEFAULT_ALLOWED_ORIGIN;
+  if (origin === DEFAULT_ALLOWED_ORIGIN) return origin;
+  if (
+    env?.ALLOW_LOCALHOST_CORS === 'true' &&
+    /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin)
+  ) {
+    return origin;
+  }
+  return DEFAULT_ALLOWED_ORIGIN;
+}
+
+function corsHeaders(request = null, env = null, extra = {}) {
   return {
-    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Origin': resolveAllowedOrigin(request, env),
     'Access-Control-Allow-Headers': 'authorization, content-type, x-doc-sha256, x-doc-mime',
     'Access-Control-Allow-Methods': 'GET, PUT, DELETE, OPTIONS',
+    'Vary': 'Origin',
     'Cache-Control': 'no-store',
     ...extra,
   };
 }
 
-function jsonResponse(status, body) {
+function jsonResponse(status, body, request = null, env = null) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: corsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }),
+    headers: corsHeaders(request, env, { 'Content-Type': 'application/json; charset=utf-8' }),
   });
 }
 
@@ -31,22 +46,22 @@ function logEvent(level, event, details = {}) {
 }
 
 /**
- * Verifies a Supabase Auth access token against `/auth/v1/user` and returns the
- * verified user id. Rejects missing or invalid tokens cleanly with 401.
+ * Verifies a Supabase Auth access token against `/auth/v1/user` and enforces
+ * fail-closed owner allowlist (`ALLOWED_OWNER_IDS` / `ALLOWED_OWNER_EMAILS`).
  */
 async function authenticateSupabaseUser(request, env, fetchImpl = fetch) {
   const authHeader = request.headers.get('Authorization') || '';
   const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
   const token = match ? match[1].trim() : '';
   if (!token) {
-    return { error: jsonResponse(401, { error: 'Missing Bearer token.' }) };
+    return { error: jsonResponse(401, { error: 'Missing Bearer token.' }, request, env) };
   }
 
   const supabaseUrl = (env.SUPABASE_URL || '').replace(/\/+$/, '');
   const anonKey = (env.SUPABASE_ANON_KEY || '').trim();
   if (!supabaseUrl || !anonKey) {
     logEvent('error', 'missing_supabase_config');
-    return { error: jsonResponse(500, { error: 'Worker Supabase configuration is missing.' }) };
+    return { error: jsonResponse(500, { error: 'Worker Supabase configuration is missing.' }, request, env) };
   }
 
   let authRes;
@@ -60,17 +75,53 @@ async function authenticateSupabaseUser(request, env, fetchImpl = fetch) {
     });
   } catch (err) {
     logEvent('error', 'supabase_auth_unreachable', { message: String(err) });
-    return { error: jsonResponse(502, { error: 'Could not reach authentication service.' }) };
+    return { error: jsonResponse(502, { error: 'Could not reach authentication service.' }, request, env) };
   }
 
   if (!authRes.ok) {
-    return { error: jsonResponse(401, { error: 'Session token is expired or invalid.' }) };
+    return { error: jsonResponse(401, { error: 'Session token is expired or invalid.' }, request, env) };
   }
 
   const user = await authRes.json();
   const userId = typeof user?.id === 'string' ? user.id.trim() : '';
   if (!/^[0-9a-fA-F-]{16,64}$/.test(userId)) {
-    return { error: jsonResponse(401, { error: 'Invalid authenticated user identity.' }) };
+    return { error: jsonResponse(401, { error: 'Invalid authenticated user identity.' }, request, env) };
+  }
+
+  const allowedIds = (env.ALLOWED_OWNER_IDS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  const allowedEmails = (env.ALLOWED_OWNER_EMAILS || '')
+    .split(',')
+    .map(s => s.trim().toLowerCase())
+    .filter(Boolean);
+
+  // Fail closed if neither owner allowlist secret is configured
+  if (allowedIds.length === 0 && allowedEmails.length === 0) {
+    return {
+      error: jsonResponse(
+        503,
+        { error: 'Vault owner allowlist is not configured on this server.' },
+        request,
+        env,
+      ),
+    };
+  }
+
+  const userEmail = typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
+  if (
+    (allowedIds.length > 0 && !allowedIds.includes(userId)) ||
+    (allowedEmails.length > 0 && !allowedEmails.includes(userEmail))
+  ) {
+    return {
+      error: jsonResponse(
+        403,
+        { error: 'This account is not authorized to access Town Treasure Private Vault storage.' },
+        request,
+        env,
+      ),
+    };
   }
 
   return { userId };
@@ -112,19 +163,29 @@ export async function handleVaultRequest(request, env, _ctx, fetchImpl = fetch) 
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
   if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: corsHeaders() });
+    return new Response(null, { status: 204, headers: corsHeaders(request, env) });
   }
 
   if (request.method === 'GET' && path === '/health') {
-    return jsonResponse(200, {
-      ok: true,
-      service: 'ttg-vault-docs',
-      hasBucket: Boolean(env.VAULT_DOCS_BUCKET),
-    });
+    return jsonResponse(
+      200,
+      {
+        ok: true,
+        service: 'ttg-vault-docs',
+        hasBucket: Boolean(env.VAULT_DOCS_BUCKET),
+      },
+      request,
+      env,
+    );
   }
 
   if (!env.VAULT_DOCS_BUCKET) {
-    return jsonResponse(500, { error: 'R2 bucket binding VAULT_DOCS_BUCKET is not configured.' });
+    return jsonResponse(
+      500,
+      { error: 'R2 bucket binding VAULT_DOCS_BUCKET is not configured.' },
+      request,
+      env,
+    );
   }
 
   const auth = await authenticateSupabaseUser(request, env, fetchImpl);
@@ -146,22 +207,27 @@ export async function handleVaultRequest(request, env, _ctx, fetchImpl = fetch) 
       etag: obj.httpEtag || obj.etag || null,
       uploaded: obj.uploaded instanceof Date ? obj.uploaded.toISOString() : obj.uploaded || null,
     }));
-    return jsonResponse(200, {
-      ok: true,
-      docs,
-      truncated: Boolean(listed.truncated),
-      cursor: listed.cursor || null,
-    });
+    return jsonResponse(
+      200,
+      {
+        ok: true,
+        docs,
+        truncated: Boolean(listed.truncated),
+        cursor: listed.cursor || null,
+      },
+      request,
+      env,
+    );
   }
 
   // Document-level routes: /docs/:docId
   if (!path.startsWith('/docs/')) {
-    return jsonResponse(404, { error: 'Not found.' });
+    return jsonResponse(404, { error: 'Not found.' }, request, env);
   }
 
   const docId = decodeURIComponent(path.slice('/docs/'.length));
   if (!DOC_ID_PATTERN.test(docId)) {
-    return jsonResponse(400, { error: 'Invalid document identifier.' });
+    return jsonResponse(400, { error: 'Invalid document identifier.' }, request, env);
   }
 
   const objectKey = `users/${userId}/docs/${docId}.enc`;
@@ -171,18 +237,23 @@ export async function handleVaultRequest(request, env, _ctx, fetchImpl = fetch) 
     if (contentLengthHeader !== null) {
       const declaredLength = Number(contentLengthHeader);
       if (Number.isFinite(declaredLength) && declaredLength > MAX_DOC_BYTES) {
-        return jsonResponse(413, { error: 'Encrypted document exceeds 25 MiB limit.' });
+        return jsonResponse(413, { error: 'Encrypted document exceeds 25 MiB limit.' }, request, env);
       }
     }
 
     const bytes = await readBoundedBytes(request.body, MAX_DOC_BYTES);
     if (bytes === null) {
-      return jsonResponse(413, { error: 'Encrypted document exceeds 25 MiB limit.' });
+      return jsonResponse(413, { error: 'Encrypted document exceeds 25 MiB limit.' }, request, env);
     }
     if (bytes.byteLength < MIN_AES_GCM_BYTES) {
-      return jsonResponse(400, {
-        error: 'Encrypted payload must include AES-GCM IV, ciphertext, and authentication tag.',
-      });
+      return jsonResponse(
+        400,
+        {
+          error: 'Encrypted payload must include AES-GCM IV, ciphertext, and authentication tag.',
+        },
+        request,
+        env,
+      );
     }
 
     const shaHeader = (request.headers.get('X-Doc-Sha256') || '').trim().slice(0, 64);
@@ -205,24 +276,29 @@ export async function handleVaultRequest(request, env, _ctx, fetchImpl = fetch) 
       bytes: bytes.byteLength,
     });
 
-    return jsonResponse(200, {
-      ok: true,
-      docId,
-      key: objectKey,
-      bytes: bytes.byteLength,
-      etag: putResult?.etag || null,
-    });
+    return jsonResponse(
+      200,
+      {
+        ok: true,
+        docId,
+        key: objectKey,
+        bytes: bytes.byteLength,
+        etag: putResult?.etag || null,
+      },
+      request,
+      env,
+    );
   }
 
   if (request.method === 'GET') {
     const object = await env.VAULT_DOCS_BUCKET.get(objectKey);
     if (!object) {
-      return jsonResponse(404, { error: 'Encrypted document not found in R2.' });
+      return jsonResponse(404, { error: 'Encrypted document not found in R2.' }, request, env);
     }
 
     return new Response(object.body, {
       status: 200,
-      headers: corsHeaders({
+      headers: corsHeaders(request, env, {
         'Content-Type': 'application/octet-stream',
         'X-Doc-Sha256': object.customMetadata?.sha256 || '',
       }),
@@ -232,10 +308,10 @@ export async function handleVaultRequest(request, env, _ctx, fetchImpl = fetch) 
   if (request.method === 'DELETE') {
     await env.VAULT_DOCS_BUCKET.delete(objectKey);
     logEvent('info', 'vault_doc_deleted', { userId, docId });
-    return jsonResponse(200, { ok: true, docId, deleted: true });
+    return jsonResponse(200, { ok: true, docId, deleted: true }, request, env);
   }
 
-  return jsonResponse(405, { error: `Method ${request.method} not allowed.` });
+  return jsonResponse(405, { error: `Method ${request.method} not allowed.` }, request, env);
 }
 
 export default {

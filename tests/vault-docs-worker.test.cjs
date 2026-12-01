@@ -63,16 +63,19 @@ function makeFakeAuthFetch(usersByToken) {
   };
 }
 
-test('vault-docs worker rejects unauthenticated requests and path traversal IDs', async () => {
+test('vault-docs worker rejects unauthenticated requests, fail-closed allowlist, and path traversal IDs', async () => {
   const { handleVaultRequest } = await loadWorker();
   const bucket = createFakeR2Bucket();
+  const ownerId = '11111111-2222-3333-4444-555555555555';
   const env = {
     VAULT_DOCS_BUCKET: bucket,
     SUPABASE_URL: 'https://example.supabase.co',
     SUPABASE_ANON_KEY: 'anon-key',
+    ALLOWED_OWNER_IDS: ownerId,
   };
   const fakeFetch = makeFakeAuthFetch({
-    'token-owner': '11111111-2222-3333-4444-555555555555',
+    'token-owner': ownerId,
+    'token-stranger': '99999999-2222-3333-4444-555555555555',
   });
 
   const noAuth = await handleVaultRequest(
@@ -82,6 +85,34 @@ test('vault-docs worker rejects unauthenticated requests and path traversal IDs'
     fakeFetch,
   );
   assert.equal(noAuth.status, 401);
+  assert.equal(
+    noAuth.headers.get('Access-Control-Allow-Origin'),
+    'https://towntreasuregroceries.github.io',
+  );
+
+  // Fail closed when allowlist env vars are unset
+  const noAllowlist = await handleVaultRequest(
+    new Request('https://vault.example/docs/doc_1', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer token-owner' },
+    }),
+    { ...env, ALLOWED_OWNER_IDS: '' },
+    {},
+    fakeFetch,
+  );
+  assert.equal(noAllowlist.status, 503);
+
+  // Non-allowlisted Supabase user rejected with 403
+  const forbidden = await handleVaultRequest(
+    new Request('https://vault.example/docs/doc_1', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer token-stranger' },
+    }),
+    env,
+    {},
+    fakeFetch,
+  );
+  assert.equal(forbidden.status, 403);
 
   const badId = await handleVaultRequest(
     new Request('https://vault.example/docs/..%2Fsecret', {
@@ -98,13 +129,15 @@ test('vault-docs worker rejects unauthenticated requests and path traversal IDs'
 test('vault-docs worker rejects undersized ciphertext and oversized payloads', async () => {
   const { handleVaultRequest } = await loadWorker();
   const bucket = createFakeR2Bucket();
+  const ownerId = '11111111-2222-3333-4444-555555555555';
   const env = {
     VAULT_DOCS_BUCKET: bucket,
     SUPABASE_URL: 'https://example.supabase.co',
     SUPABASE_ANON_KEY: 'anon-key',
+    ALLOWED_OWNER_IDS: ownerId,
   };
   const fakeFetch = makeFakeAuthFetch({
-    'token-owner': '11111111-2222-3333-4444-555555555555',
+    'token-owner': ownerId,
   });
 
   const tooSmall = await handleVaultRequest(
@@ -138,13 +171,14 @@ test('vault-docs worker rejects undersized ciphertext and oversized payloads', a
 test('vault-docs worker isolates users and completes PUT -> GET -> LIST -> DELETE round-trip', async () => {
   const { handleVaultRequest } = await loadWorker();
   const bucket = createFakeR2Bucket();
+  const ownerA = '11111111-2222-3333-4444-555555555555';
+  const ownerB = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
   const env = {
     VAULT_DOCS_BUCKET: bucket,
     SUPABASE_URL: 'https://example.supabase.co',
     SUPABASE_ANON_KEY: 'anon-key',
+    ALLOWED_OWNER_IDS: `${ownerA},${ownerB}`,
   };
-  const ownerA = '11111111-2222-3333-4444-555555555555';
-  const ownerB = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
   const fakeFetch = makeFakeAuthFetch({
     'token-a': ownerA,
     'token-b': ownerB,

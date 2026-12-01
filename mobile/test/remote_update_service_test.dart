@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cryptography/cryptography.dart' as ed;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -213,6 +214,99 @@ void main() {
       expect(deletedSignOut, 1);
       expect(freshPdf.existsSync(), isFalse);
       expect(unrelatedFile.existsSync(), isTrue);
+    });
+
+    test(
+        'verifies Ed25519 manifest signatures and blocks untrusted redirect hops',
+        () async {
+      final algorithm = ed.Ed25519();
+      final keyPair = await algorithm.newKeyPair();
+      final pubKey = await keyPair.extractPublicKey();
+      final pubB64 = base64Encode(pubKey.bytes);
+
+      final fakeApk = utf8.encode('signed-apk-v1.2.17');
+      final digest = RemoteUpdateService.computeSha256Hex(fakeApk);
+      final manifest = AppUpdateManifest(
+        version: '1.2.17',
+        buildNumber: 2031,
+        apkUrl:
+            'https://github.com/towntreasuregroceries/Town-Treasure-App/releases/download/v1.2.17/TownTreasureGroceries.apk',
+        sha256: digest,
+      );
+      final sig = await algorithm.sign(
+        utf8.encode(manifest.canonicalSigningPayload),
+        keyPair: keyPair,
+      );
+      final sigB64 = base64Encode(sig.bytes);
+
+      // 1. Valid Ed25519 signature passes when requireManifestSignature: true
+      final goodClient = MockClient((_) async {
+        return http.Response(
+          jsonEncode({
+            'version': manifest.version,
+            'buildNumber': manifest.buildNumber,
+            'apkUrl': manifest.apkUrl,
+            'sha256': manifest.sha256,
+            'mandatory': false,
+            'manifestSignature': sigB64,
+          }),
+          200,
+        );
+      });
+      final verifiedSvc = RemoteUpdateService(
+        httpClient: goodClient,
+        versionProvider: () async => (version: '1.2.16', buildNumber: 2030),
+        manifestPublicKeyBase64: pubB64,
+        requireManifestSignature: true,
+      );
+      final okResult = await verifiedSvc.checkForUpdate(
+        RemoteUpdateService.defaultOwnerManifestUrl,
+      );
+      expect(okResult.updateAvailable, isTrue);
+
+      // 2. Tampered manifest (changed sha256) fails signature check
+      final tamperedClient = MockClient((_) async {
+        return http.Response(
+          jsonEncode({
+            'version': manifest.version,
+            'buildNumber': manifest.buildNumber,
+            'apkUrl': manifest.apkUrl,
+            'sha256': 'f' * 64,
+            'mandatory': false,
+            'manifestSignature': sigB64,
+          }),
+          200,
+        );
+      });
+      final tamperedSvc = RemoteUpdateService(
+        httpClient: tamperedClient,
+        versionProvider: () async => (version: '1.2.16', buildNumber: 2030),
+        manifestPublicKeyBase64: pubB64,
+        requireManifestSignature: true,
+      );
+      await expectLater(
+        () => tamperedSvc.checkForUpdate(
+          RemoteUpdateService.defaultOwnerManifestUrl,
+        ),
+        throwsA(isA<ApkVerificationException>()),
+      );
+
+      // 3. Untrusted 302 redirect host during APK download is blocked
+      final redirectClient = MockClient((req) async {
+        return http.Response(
+          '',
+          302,
+          headers: {'location': 'https://evil.example.com/trojan.apk'},
+        );
+      });
+      final redirectSvc = RemoteUpdateService(
+        httpClient: redirectClient,
+        tempDirProvider: () async => tempDir,
+      );
+      await expectLater(
+        () => redirectSvc.downloadAndVerifyApk(manifest),
+        throwsA(isA<ApkVerificationException>()),
+      );
     });
   });
 

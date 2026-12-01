@@ -3,11 +3,12 @@ const PROD_API_BASE = 'https://etims-api.kra.go.ke/etims-api';
 const DEFAULT_ALLOWED_ORIGIN = 'https://towntreasuregroceries.github.io';
 const MAX_OSCU_BODY_BYTES = 2 * 1024 * 1024;
 
-function resolveAllowedOrigin(request) {
+function resolveAllowedOrigin(request, env = null) {
   const origin = request?.headers?.get('Origin')?.trim() || '';
   if (!origin) return DEFAULT_ALLOWED_ORIGIN;
+  if (origin === DEFAULT_ALLOWED_ORIGIN) return origin;
   if (
-    origin === DEFAULT_ALLOWED_ORIGIN ||
+    env?.ALLOW_LOCALHOST_CORS === 'true' &&
     /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin)
   ) {
     return origin;
@@ -15,12 +16,12 @@ function resolveAllowedOrigin(request) {
   return DEFAULT_ALLOWED_ORIGIN;
 }
 
-function jsonResponse(status, body, request = null) {
+function jsonResponse(status, body, request = null, env = null) {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': resolveAllowedOrigin(request),
+      'Access-Control-Allow-Origin': resolveAllowedOrigin(request, env),
       'Access-Control-Allow-Headers': 'authorization, content-type',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Vary': 'Origin',
