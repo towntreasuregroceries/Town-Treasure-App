@@ -260,6 +260,218 @@ class KraTaxCenterScreen extends StatefulWidget {
               }
 
               Future<void> issueViaOscu() async {
+                var effectiveBuyer = resolvedBuyer;
+                var buyerPin = Restaurant.normalizeKraPin(effectiveBuyer?.kraPin);
+
+                if (buyerPin.isNotEmpty && !buyerPin.startsWith('P')) {
+                  await showDialog<void>(
+                    context: ctx,
+                    builder: (dCtx) => AlertDialog(
+                      icon: const Icon(Icons.block, color: AppTheme.danger, size: 30),
+                      title: const Text('Company KRA PIN Required'),
+                      content: Text(
+                        '${previewInv.restaurantName} has an Individual KRA PIN ("$buyerPin"). '
+                        'Kenyan corporate/business PINs always start with "P" (e.g. P051234567X). '
+                        'Update this client\'s Company KRA PIN in Clients before issuing an eTIMS invoice.',
+                      ),
+                      actions: [
+                        FilledButton(
+                          onPressed: () => Navigator.of(dCtx).pop(),
+                          child: const Text('OK'),
+                        ),
+                      ],
+                    ),
+                  );
+                  return;
+                }
+
+                if (buyerPin.isEmpty) {
+                  final pinCtrl = TextEditingController();
+                  String? pinErr;
+                  bool verifying = false;
+                  OscuTaxpayerLookupResult? lookup;
+                  KraNameMatchResult? nameMatch;
+
+                  final action = await showDialog<String>(
+                    context: ctx,
+                    builder: (dCtx) => StatefulBuilder(
+                      builder: (dCtx, setDlgState) => AlertDialog(
+                        title: const Text('Missing Client Company KRA PIN'),
+                        content: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${previewInv.restaurantName} has no Company KRA PIN (P...) saved. '
+                                'Without the client\'s Company PIN, they will NOT be able to claim this invoice as a business expense on KRA iTax.',
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: pinCtrl,
+                                      textCapitalization: TextCapitalization.characters,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Client Company PIN (P...)',
+                                        hintText: 'e.g. P051234567X',
+                                      ),
+                                      onChanged: (_) {
+                                        if (pinErr != null || lookup != null) {
+                                          setDlgState(() {
+                                            pinErr = null;
+                                            lookup = null;
+                                            nameMatch = null;
+                                          });
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: OutlinedButton(
+                                      onPressed: verifying
+                                          ? null
+                                          : () async {
+                                              final p = Restaurant.normalizeKraPin(pinCtrl.text);
+                                              if (!Restaurant.isValidKraPin(p)) {
+                                                setDlgState(() => pinErr = 'Invalid 11-char KRA PIN.');
+                                                return;
+                                              }
+                                              if (!p.startsWith('P')) {
+                                                setDlgState(
+                                                  () => pinErr = 'Blocked: Individual PIN (A...) is not a Company PIN (P...).',
+                                                );
+                                                return;
+                                              }
+                                              setDlgState(() {
+                                                verifying = true;
+                                                pinErr = null;
+                                                lookup = null;
+                                                nameMatch = null;
+                                              });
+                                              try {
+                                                final r = await oscu.verifyCustomerKraPin(
+                                                  customerPin: p,
+                                                  profile: profile,
+                                                );
+                                                final m = r.found && r.taxpayerName.isNotEmpty
+                                                    ? KraTaxCalculator.matchLegalName(
+                                                        r.taxpayerName,
+                                                        previewInv.restaurantName,
+                                                      )
+                                                    : null;
+                                                setDlgState(() {
+                                                  verifying = false;
+                                                  lookup = r;
+                                                  nameMatch = m;
+                                                });
+                                              } catch (e) {
+                                                setDlgState(() {
+                                                  verifying = false;
+                                                  pinErr = UserFriendlyError.format(e);
+                                                });
+                                              }
+                                            },
+                                      child: verifying
+                                          ? const SizedBox(
+                                              width: 14,
+                                              height: 14,
+                                              child: CircularProgressIndicator(strokeWidth: 2),
+                                            )
+                                          : const Text('Verify'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (pinErr != null) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  pinErr!,
+                                  style: const TextStyle(
+                                    color: AppTheme.danger,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                              if (lookup != null) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  lookup!.found
+                                      ? 'KRA Name: ${lookup!.taxpayerName} — ${nameMatch?.summary ?? ''}'
+                                      : lookup!.message,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: lookup!.found && nameMatch?.isStrongMatch == true
+                                        ? AppTheme.forestGreenDeep
+                                        : AppTheme.warning,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(dCtx).pop('cancel'),
+                            child: const Text('Cancel'),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.of(dCtx).pop('walkin'),
+                            child: const Text('Walk-in (No PIN)'),
+                          ),
+                          FilledButton(
+                            onPressed: () {
+                              final p = Restaurant.normalizeKraPin(pinCtrl.text);
+                              if (!Restaurant.isValidKraPin(p)) {
+                                setDlgState(() => pinErr = 'Enter a valid 11-char Company PIN (P...).');
+                                return;
+                              }
+                              if (!p.startsWith('P')) {
+                                setDlgState(
+                                  () => pinErr = 'Blocked: Individual PIN (A...) cannot be used for a company client. Use a Company PIN starting with P.',
+                                );
+                                return;
+                              }
+                              Navigator.of(dCtx).pop('save:$p');
+                            },
+                            child: const Text('Save PIN & Issue'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                  pinCtrl.dispose();
+                  if (action == null || action == 'cancel') return;
+                  if (action.startsWith('save:')) {
+                    final newPin = action.substring(5);
+                    if (effectiveBuyer != null) {
+                      final updatedBuyer = effectiveBuyer.copyWith(
+                        kraPin: newPin,
+                        updatedAt: DateTime.now().toUtc().toIso8601String(),
+                      );
+                      final nextList = vault.restaurants
+                          .map((r) => r.id == updatedBuyer.id ? updatedBuyer : r)
+                          .toList();
+                      await vault.setRestaurants(nextList);
+                      effectiveBuyer = updatedBuyer;
+                    } else {
+                      effectiveBuyer = Restaurant(
+                        id: previewInv.restaurantId,
+                        name: previewInv.restaurantName,
+                        kraPin: newPin,
+                      );
+                    }
+                    buyerPin = newPin;
+                  }
+                }
+
                 setSheetState(() {
                   isIssuingOscu = true;
                   sheetError = null;
@@ -268,7 +480,7 @@ class KraTaxCenterScreen extends StatefulWidget {
                   final result = await oscu.submitSalesInvoice(
                     invoice: previewInv,
                     profile: profile,
-                    buyer: resolvedBuyer,
+                    buyer: effectiveBuyer,
                   );
                   setSheetState(() {
                     isIssuingOscu = false;
@@ -870,10 +1082,71 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
 
   Future<void> _editCompanyTaxProfile() async {
     final profile = widget.vault.kraProfile;
+    if (profile.isSetupPasswordProtected) {
+      final pwCtrl = TextEditingController();
+      String? lockErr;
+      final unlocked = await showDialog<bool>(
+        context: context,
+        builder: (dCtx) => StatefulBuilder(
+          builder: (dCtx, setDlgState) => AlertDialog(
+            icon: const Icon(Icons.lock_outline, color: AppTheme.forestGreenDeep, size: 30),
+            title: const Text('KRA Setup Protected'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Enter the Admin Setup Password to modify KRA PIN, VAT status, or eTIMS settings.',
+                  style: TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: pwCtrl,
+                  obscureText: true,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: 'Admin Setup Password',
+                    errorText: lockErr,
+                  ),
+                  onSubmitted: (_) {
+                    if (profile.verifySetupPassword(pwCtrl.text)) {
+                      Navigator.of(dCtx).pop(true);
+                    } else {
+                      setDlgState(() => lockErr = 'Incorrect password.');
+                    }
+                  },
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dCtx).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (profile.verifySetupPassword(pwCtrl.text)) {
+                    Navigator.of(dCtx).pop(true);
+                  } else {
+                    setDlgState(() => lockErr = 'Incorrect password.');
+                  }
+                },
+                child: const Text('Unlock'),
+              ),
+            ],
+          ),
+        ),
+      );
+      pwCtrl.dispose();
+      if (unlocked != true || !mounted) return;
+    }
+
     var vatReg = profile.vatRegistered;
     var defaultRate = profile.defaultTaxRate;
     var defaultMode = profile.defaultVatMode;
     var oscuSandbox = profile.oscuSandbox;
+    var lockSalt = profile.setupLockSalt;
+    var lockHash = profile.setupLockHash;
     String? errorMsg;
 
     await showModalBottomSheet<void>(
@@ -1135,6 +1408,154 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
                       ],
                     ),
 
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: lockHash.isNotEmpty
+                            ? AppTheme.sageTint
+                            : const Color(0xFFFFF8E1),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: lockHash.isNotEmpty
+                              ? AppTheme.forestGreen
+                              : AppTheme.warning,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            lockHash.isNotEmpty
+                                ? Icons.lock
+                                : Icons.lock_open_outlined,
+                            size: 18,
+                            color: lockHash.isNotEmpty
+                                ? AppTheme.forestGreenDeep
+                                : AppTheme.warning,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  lockHash.isNotEmpty
+                                      ? 'Setup Password Lock: ON'
+                                      : 'Setup Password Lock: OFF',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  lockHash.isNotEmpty
+                                      ? 'Admin password required before editing KRA settings.'
+                                      : 'Set a password so settings cannot be changed by mistake.',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: AppTheme.slateMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              final p1 = TextEditingController();
+                              final p2 = TextEditingController();
+                              String? dlgErr;
+                              final res = await showDialog<String>(
+                                context: ctx,
+                                builder: (dCtx) => StatefulBuilder(
+                                  builder: (dCtx, setDlg) => AlertDialog(
+                                    title: Text(
+                                      lockHash.isNotEmpty
+                                          ? 'Manage Setup Lock Password'
+                                          : 'Set Admin Setup Password',
+                                    ),
+                                    content: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        TextField(
+                                          controller: p1,
+                                          obscureText: true,
+                                          decoration: const InputDecoration(
+                                            labelText: 'New Password (min 4 chars)',
+                                          ),
+                                        ),
+                                        const SizedBox(height: 10),
+                                        TextField(
+                                          controller: p2,
+                                          obscureText: true,
+                                          decoration: InputDecoration(
+                                            labelText: 'Confirm Password',
+                                            errorText: dlgErr,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    actions: [
+                                      if (lockHash.isNotEmpty)
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                            foregroundColor: AppTheme.danger,
+                                          ),
+                                          onPressed: () =>
+                                              Navigator.of(dCtx).pop('remove'),
+                                          child: const Text('Remove Lock'),
+                                        ),
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.of(dCtx).pop(),
+                                        child: const Text('Cancel'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () {
+                                          final v1 = p1.text.trim();
+                                          final v2 = p2.text.trim();
+                                          if (v1.length < 4) {
+                                            setDlg(() => dlgErr =
+                                                'Use at least 4 characters.');
+                                            return;
+                                          }
+                                          if (v1 != v2) {
+                                            setDlg(() => dlgErr =
+                                                'Passwords do not match.');
+                                            return;
+                                          }
+                                          Navigator.of(dCtx).pop('set:$v1');
+                                        },
+                                        child: const Text('Apply'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                              p1.dispose();
+                              p2.dispose();
+                              if (res == 'remove') {
+                                setSheetState(() {
+                                  lockSalt = '';
+                                  lockHash = '';
+                                });
+                              } else if (res != null && res.startsWith('set:')) {
+                                final newSalt = KraCompanyProfile.generateSetupSalt();
+                                final newHash = KraCompanyProfile.hashSetupPassword(
+                                  res.substring(4),
+                                  newSalt,
+                                );
+                                setSheetState(() {
+                                  lockSalt = newSalt;
+                                  lockHash = newHash;
+                                });
+                              }
+                            },
+                            child: Text(lockHash.isNotEmpty ? 'Change' : 'Set Lock'),
+                          ),
+                        ],
+                      ),
+                    ),
+
                     if (errorMsg != null) ...[
                       const SizedBox(height: 10),
                       Text(
@@ -1166,6 +1587,8 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
                               : branchCtrl.text.trim(),
                           oscuSandbox: oscuSandbox,
                           oscuRelayUrl: oscuUrlCtrl.text.trim(),
+                          setupLockSalt: lockSalt,
+                          setupLockHash: lockHash,
                         );
                         await widget.vault.saveKraProfile(next);
                         if (ctx.mounted) Navigator.of(ctx).pop();

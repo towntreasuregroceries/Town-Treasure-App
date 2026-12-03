@@ -1,3 +1,8 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+
 import 'expense.dart';
 import 'invoice.dart';
 import 'invoice_line_item.dart';
@@ -51,6 +56,8 @@ class KraCompanyProfile {
     this.etimsBranchId = '00',
     this.oscuSandbox = true,
     this.oscuRelayUrl = '',
+    this.setupLockSalt = '',
+    this.setupLockHash = '',
     this.updatedAt,
   });
 
@@ -63,7 +70,36 @@ class KraCompanyProfile {
   final String etimsBranchId;
   final bool oscuSandbox;
   final String oscuRelayUrl;
+  final String setupLockSalt;
+  final String setupLockHash;
   final String? updatedAt;
+
+  bool get isSetupPasswordProtected => setupLockHash.trim().isNotEmpty;
+
+  static String generateSetupSalt() {
+    final rng = Random.secure();
+    final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    return base64Url.encode(bytes);
+  }
+
+  static String hashSetupPassword(String password, String salt) {
+    List<int> digest = utf8.encode('$salt:${password.trim()}');
+    for (var i = 0; i < 4096; i++) {
+      digest = sha256.convert(digest).bytes;
+    }
+    return base64Url.encode(digest);
+  }
+
+  bool verifySetupPassword(String candidate) {
+    if (!isSetupPasswordProtected) return true;
+    final actual = hashSetupPassword(candidate, setupLockSalt);
+    if (actual.length != setupLockHash.length) return false;
+    var diff = 0;
+    for (var i = 0; i < actual.length; i++) {
+      diff |= actual.codeUnitAt(i) ^ setupLockHash.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
 
   String get normalizedSellerPin => Restaurant.normalizeKraPin(sellerKraPin);
   bool get hasValidSellerPin =>
@@ -83,6 +119,8 @@ class KraCompanyProfile {
       etimsBranchId: (json['etimsBranchId'] ?? '00').toString(),
       oscuSandbox: json['oscuSandbox'] != false,
       oscuRelayUrl: (json['oscuRelayUrl'] ?? '').toString(),
+      setupLockSalt: (json['setupLockSalt'] ?? '').toString(),
+      setupLockHash: (json['setupLockHash'] ?? '').toString(),
       updatedAt: json['updatedAt']?.toString(),
     );
   }
@@ -99,6 +137,8 @@ class KraCompanyProfile {
       'oscuSandbox': oscuSandbox,
       if (oscuRelayUrl.trim().isNotEmpty)
         'oscuRelayUrl': oscuRelayUrl.trim().replaceAll(RegExp(r'/+$'), ''),
+      if (setupLockSalt.trim().isNotEmpty) 'setupLockSalt': setupLockSalt.trim(),
+      if (setupLockHash.trim().isNotEmpty) 'setupLockHash': setupLockHash.trim(),
       if (updatedAt != null) 'updatedAt': updatedAt,
     };
   }
@@ -113,6 +153,8 @@ class KraCompanyProfile {
     String? etimsBranchId,
     bool? oscuSandbox,
     String? oscuRelayUrl,
+    String? setupLockSalt,
+    String? setupLockHash,
     String? updatedAt,
   }) {
     return KraCompanyProfile(
@@ -125,6 +167,8 @@ class KraCompanyProfile {
       etimsBranchId: etimsBranchId ?? this.etimsBranchId,
       oscuSandbox: oscuSandbox ?? this.oscuSandbox,
       oscuRelayUrl: oscuRelayUrl ?? this.oscuRelayUrl,
+      setupLockSalt: setupLockSalt ?? this.setupLockSalt,
+      setupLockHash: setupLockHash ?? this.setupLockHash,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
@@ -321,12 +365,12 @@ class KraTaxCalculator {
   static String mapUnitCode(String unit) {
     final u = unit.trim().toLowerCase();
     if (u.startsWith('l') || u.contains('ltr') || u.contains('litre')) return 'LTR';
-    if (u.startsWith('crate') || u.startsWith('box') || u.startsWith('carton')) return 'CT';
+    if (u.startsWith('crate') || u.startsWith('box') || u.startsWith('carton')) return 'BX';
     if (u.startsWith('bag') || u.startsWith('sack')) return 'BG';
     if (u.startsWith('pc') || u == 'each' || u.startsWith('bunch') || u.startsWith('tray')) {
       return 'U';
     }
-    return 'KGM';
+    return 'KG';
   }
 
   static KraLineTaxBreakdown computeLineBreakdown(
@@ -556,13 +600,125 @@ class KraTaxCalculator {
     return '$host/common/link/etims/receipt/indexEtimsInvoiceData?Data=$cleanPin$cleanBranch$raw';
   }
 
-  /// Maps internal tax rate to KRA eTIMS OSCU `taxTyCd` (`A` Exempt, `B` 16% VAT, `C` Zero-Rated).
-  static String oscuTaxCode(KraTaxRate rate) {
+  /// Maps internal tax rate to KRA eTIMS OSCU `taxTyCd`:
+  /// - When the seller is NON-VAT (`vatRegistered == false`), KRA requires `D` (Non-VAT).
+  /// - When VAT-registered: `A` Exempt, `B` 16% VAT, `C` Zero-Rated.
+  static String oscuTaxCode(KraTaxRate rate, {bool vatRegistered = true}) {
+    if (!vatRegistered) return 'D';
     return switch (rate) {
       KraTaxRate.exempt => 'A',
       KraTaxRate.standard16 => 'B',
       KraTaxRate.zeroRated => 'C',
     };
+  }
+
+  /// Compares a KRA-registered legal taxpayer name (`taxprNm`) against a local
+  /// restaurant/hotel name in the app so typos are caught without blocking legitimate
+  /// parent/holding company names (e.g. "Simba Hospitality Ltd" trading as "Villa Rosa").
+  static KraNameMatchResult matchLegalName(
+    String kraRegisteredName,
+    String localClientName,
+  ) {
+    const stopWords = {
+      'ltd',
+      'limited',
+      'kenya',
+      'ke',
+      'ea',
+      'east',
+      'africa',
+      'co',
+      'company',
+      'enterprises',
+      'enterprise',
+      'holdings',
+      'holding',
+      'group',
+      'the',
+      'and',
+      'hotel',
+      'hotels',
+      'restaurant',
+      'restaurants',
+      'resort',
+      'resorts',
+      'lodge',
+      'lodges',
+      'club',
+      'cafe',
+      'kitchen',
+      'bar',
+      'grill',
+      'lounge',
+      'hospitality',
+      'investments',
+      'services',
+      'traders',
+      'supplies',
+      'suppliers',
+    };
+
+    Set<String> tokenize(String raw) {
+      return raw
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+          .split(RegExp(r'\s+'))
+          .where((t) => t.length >= 2 && !stopWords.contains(t))
+          .toSet();
+    }
+
+    final cleanKra = kraRegisteredName.trim();
+    final cleanLocal = localClientName.trim();
+    if (cleanKra.isEmpty || cleanLocal.isEmpty) {
+      return const KraNameMatchResult(
+        isStrongMatch: false,
+        score: 0,
+        summary: 'Unable to compare names.',
+      );
+    }
+
+    final normKra = cleanKra.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final normLocal = cleanLocal.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    if (normKra == normLocal ||
+        (normLocal.length >= 4 && normKra.contains(normLocal)) ||
+        (normKra.length >= 4 && normLocal.contains(normKra))) {
+      return KraNameMatchResult(
+        isStrongMatch: true,
+        score: 1.0,
+        summary: 'Matches "$cleanLocal" on KRA.',
+      );
+    }
+
+    final kraTokens = tokenize(cleanKra);
+    final localTokens = tokenize(cleanLocal);
+    if (kraTokens.isEmpty || localTokens.isEmpty) {
+      return KraNameMatchResult(
+        isStrongMatch: false,
+        score: 0,
+        summary: 'Registered on KRA as "$cleanKra" — verify this is the legal entity for "$cleanLocal".',
+      );
+    }
+
+    var hits = 0;
+    for (final lt in localTokens) {
+      final matched = kraTokens.any(
+        (kt) => kt == lt || (kt.length >= 4 && lt.length >= 4 && (kt.startsWith(lt) || lt.startsWith(kt))),
+      );
+      if (matched) hits++;
+    }
+    final overlap = hits / localTokens.length;
+    if (overlap >= 0.5) {
+      return KraNameMatchResult(
+        isStrongMatch: true,
+        score: overlap,
+        summary: 'Verified match on KRA ("$cleanKra").',
+      );
+    }
+    return KraNameMatchResult(
+      isStrongMatch: false,
+      score: overlap,
+      summary: 'KRA name is "$cleanKra" — confirm this is the registered legal/parent company for "$cleanLocal".',
+    );
   }
 
   /// Builds an official KRA eTIMS OSCU `/saveTrnsSalesOsdc` JSON payload for an invoice or Credit Note.
@@ -587,9 +743,15 @@ class KraTaxCalculator {
     final fallbackRate =
         profile.vatRegistered ? profile.defaultTaxRate : KraTaxRate.exempt;
     final summary = computeInvoiceTaxSummary(invoice, profile: profile);
+    final todayStr = fmtDate(eatNow);
     final cleanDate = invoice.date.replaceAll('-', '');
-    final salesDt = cleanDate.length == 8 ? cleanDate : fmtDate(eatNow);
+    var salesDt = cleanDate.length == 8 ? cleanDate : todayStr;
+    // Live KRA eTIMS does not allow post-dated future invoices.
+    if (!profile.oscuSandbox && salesDt.compareTo(todayStr) > 0) {
+      salesDt = todayStr;
+    }
     final buyerPin = Restaurant.normalizeKraPin(buyer?.kraPin);
+    final isNonVat = !profile.vatRegistered;
 
     final itemList = <Map<String, dynamic>>[];
     for (var i = 0; i < invoice.items.length; i++) {
@@ -599,8 +761,11 @@ class KraTaxCalculator {
         vatMode: vatMode,
         defaultRate: fallbackRate,
       );
-      final code = oscuTaxCode(lineTax.rate);
-      final cat = mapProduceCategory(item.desc, lineTax.rate);
+      final code = oscuTaxCode(lineTax.rate, vatRegistered: profile.vatRegistered);
+      final cat = mapProduceCategory(
+        item.desc,
+        isNonVat ? KraTaxRate.exempt : lineTax.rate,
+      );
       final unitCode = mapUnitCode(item.unit);
       final safeQty = item.qty > 0 ? item.qty : 1.0;
       itemList.add({
@@ -619,8 +784,8 @@ class KraTaxCalculator {
         'dcAmt': 0,
         'taxTyCd': code,
         'taxblAmt': lineTax.netAmount,
-        'taxAmt': lineTax.vatAmount,
-        'totAmt': lineTax.grossAmount,
+        'taxAmt': isNonVat ? 0.0 : lineTax.vatAmount,
+        'totAmt': isNonVat ? lineTax.netAmount : lineTax.grossAmount,
       });
     }
 
@@ -642,7 +807,7 @@ class KraTaxCalculator {
         'splyAmt': cleanFee,
         'dcRt': 0,
         'dcAmt': 0,
-        'taxTyCd': 'A',
+        'taxTyCd': isNonVat ? 'D' : 'A',
         'taxblAmt': cleanFee,
         'taxAmt': 0,
         'totAmt': cleanFee,
@@ -665,29 +830,31 @@ class KraTaxCalculator {
       'salesTyCd': 'N',
       'rcptTyCd': isCreditNote ? 'R' : 'S',
       'pmtTyCd': invoice.isPaid ? '01' : '02',
-      'salesSttsCd': isCreditNote ? '05' : '02',
+      'salesSttsCd': '02',
       'cfmDt': fmtDateTime(eatNow),
       'salesDt': salesDt,
+      if (isCreditNote) 'rfdRsnCd': '01',
+      if (isCreditNote) 'rfdDt': fmtDateTime(eatNow),
       'totItemCnt': itemList.length,
-      'taxblAmtA': summary.exemptTotal,
-      'taxblAmtB': summary.taxableNetTotal,
-      'taxblAmtC': summary.zeroRatedTotal,
-      'taxblAmtD': 0,
+      'taxblAmtA': isNonVat ? 0 : summary.exemptTotal,
+      'taxblAmtB': isNonVat ? 0 : summary.taxableNetTotal,
+      'taxblAmtC': isNonVat ? 0 : summary.zeroRatedTotal,
+      'taxblAmtD': isNonVat ? summary.subtotalNet : 0,
       'taxblAmtE': 0,
       'taxRtA': 0,
       'taxRtB': 16,
       'taxRtC': 0,
       'taxRtD': 0,
-      'taxRtE': 8,
+      'taxRtE': 0,
       'taxAmtA': 0,
-      'taxAmtB': summary.outputVatTotal,
+      'taxAmtB': isNonVat ? 0 : summary.outputVatTotal,
       'taxAmtC': 0,
       'taxAmtD': 0,
       'taxAmtE': 0,
       'totDcAmt': 0,
       'totTaxblAmt': summary.subtotalNet,
-      'totTaxAmt': summary.outputVatTotal,
-      'totAmt': summary.grandTotalWithVat,
+      'totTaxAmt': isNonVat ? 0 : summary.outputVatTotal,
+      'totAmt': isNonVat ? summary.subtotalNet : summary.grandTotalWithVat,
       'prchrAcptcYn': 'N',
       'regrId': 'TownTreasureApp',
       'regrNm': 'Town Treasure',
@@ -696,6 +863,18 @@ class KraTaxCalculator {
       'itemList': itemList,
     };
   }
+}
+
+class KraNameMatchResult {
+  const KraNameMatchResult({
+    required this.isStrongMatch,
+    required this.score,
+    required this.summary,
+  });
+
+  final bool isStrongMatch;
+  final double score;
+  final String summary;
 }
 
 /// Consolidated monthly eTIMS invoice / QR record for a hotel or corporate client

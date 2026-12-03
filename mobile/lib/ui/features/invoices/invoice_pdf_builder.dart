@@ -35,6 +35,7 @@ class InvoicePdfBuilder {
     VaultSettings settings = const VaultSettings(),
     PdfPageFormat pageFormat = PdfPageFormat.a4,
     bool showKraPin = true,
+    bool creditNoteMode = false,
     Uint8List? logoBytesOverride,
     Uint8List? stampBytesOverride,
   }) async {
@@ -44,6 +45,7 @@ class InvoicePdfBuilder {
       settings: settings,
       pageFormat: pageFormat,
       showKraPin: showKraPin,
+      creditNoteMode: creditNoteMode,
       logoBytesOverride: logoBytesOverride,
       stampBytesOverride: stampBytesOverride,
     );
@@ -56,6 +58,7 @@ class InvoicePdfBuilder {
     VaultSettings settings = const VaultSettings(),
     PdfPageFormat pageFormat = PdfPageFormat.a4,
     bool showKraPin = true,
+    bool creditNoteMode = false,
     Uint8List? logoBytesOverride,
     Uint8List? stampBytesOverride,
   }) async {
@@ -115,13 +118,16 @@ class InvoicePdfBuilder {
       final sellerPin =
           showKraPin ? settings.kraProfile.normalizedSellerPin : '';
       final cuSerial = settings.kraProfile.cuSerialNumber.trim();
+      final isCreditNoteDoc = creditNoteMode && invoice.hasCreditNote;
       final isTaxInvoice =
           settings.kraProfile.vatRegistered &&
           (taxSummary.hasTaxableVatLines || invoice.isFiscalized);
-      final showEtimsHeading = isTaxInvoice || invoice.isFiscalized;
-      final docHeadingTitle = isTaxInvoice
-          ? 'TAX INVOICE'
-          : (invoice.isFiscalized ? 'eTIMS INVOICE' : 'INVOICE');
+      final showEtimsHeading = isCreditNoteDoc || isTaxInvoice || invoice.isFiscalized;
+      final docHeadingTitle = isCreditNoteDoc
+          ? 'CREDIT NOTE'
+          : (isTaxInvoice
+              ? 'TAX INVOICE'
+              : (invoice.isFiscalized ? 'eTIMS INVOICE' : 'INVOICE'));
       final podBytes = decodeRawDataUrlBytes(invoice.clientPodStamp);
       final clientPodImage = (podBytes != null && podBytes.isNotEmpty)
           ? pw.MemoryImage(podBytes)
@@ -151,6 +157,33 @@ class InvoicePdfBuilder {
               isTaxInvoice: showEtimsHeading,
               headingLabel: docHeadingTitle,
             ),
+            if (invoice.hasCreditNote) ...[
+              pw.SizedBox(height: 12),
+              pw.Container(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: pw.BoxDecoration(
+                  color: const PdfColor.fromInt(0xFFFEF2F2),
+                  borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+                  border: pw.Border.all(
+                    color: const PdfColor.fromInt(0xFFB91C1C),
+                    width: 1.2,
+                  ),
+                ),
+                child: pw.Text(
+                  isCreditNoteDoc
+                      ? 'OFFICIAL KRA CREDIT NOTE — Reverses Original Invoice ${invoice.number} '
+                          '(Original CU: ${invoice.cuInvoiceNumber ?? '-'})  |  '
+                          'Credit Note CU: ${invoice.etimsCreditNoteCuNo ?? '-'}'
+                      : 'REVERSED BY KRA CREDIT NOTE (${invoice.etimsCreditNoteCuNo ?? '-'}) — '
+                          'This invoice has been cancelled via official eTIMS Credit Note. Do not claim as an expense.',
+                  style: pw.TextStyle(
+                    fontSize: 9.0,
+                    fontWeight: pw.FontWeight.bold,
+                    color: const PdfColor.fromInt(0xFF991B1B),
+                  ),
+                ),
+              ),
+            ],
             pw.SizedBox(height: 20),
             _buildFromAndBilledTo(
               clientName: clientName,
@@ -192,6 +225,7 @@ class InvoicePdfBuilder {
                     invoice: invoice,
                     stampImage: stampImage,
                     sigImage: sigImage,
+                    creditNoteMode: isCreditNoteDoc,
                   ),
                 ],
               ),
@@ -1121,12 +1155,23 @@ class InvoicePdfBuilder {
     required Invoice invoice,
     required pw.MemoryImage? stampImage,
     required pw.MemoryImage? sigImage,
+    bool creditNoteMode = false,
   }) {
     final stampDate = InvoiceFormatters.formatDisplayDate(
       InvoiceFormatters.todayIso(),
     );
-    final etimsQr = invoice.etimsQrData?.trim() ?? '';
+    final isCnDoc = creditNoteMode && invoice.hasCreditNote;
+    final etimsQr = isCnDoc
+        ? (invoice.etimsCreditNoteQrData?.trim().isNotEmpty == true
+            ? invoice.etimsCreditNoteQrData!.trim()
+            : (invoice.etimsQrData?.trim() ?? ''))
+        : (invoice.etimsQrData?.trim() ?? '');
     final hasEtimsQr = etimsQr.isNotEmpty;
+    final activeCuNo = isCnDoc
+        ? (invoice.etimsCreditNoteCuNo?.trim().isNotEmpty == true
+            ? invoice.etimsCreditNoteCuNo!.trim()
+            : (invoice.cuInvoiceNumber ?? ''))
+        : (invoice.cuInvoiceNumber ?? '');
 
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.end,
@@ -1139,7 +1184,11 @@ class InvoicePdfBuilder {
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
                 pw.Text(
-                  hasEtimsQr ? 'KRA eTIMS Verification:' : 'Visit Us Online:',
+                  hasEtimsQr
+                      ? (isCnDoc
+                          ? 'KRA eTIMS Credit Note QR:'
+                          : 'KRA eTIMS Verification:')
+                      : 'Visit Us Online:',
                   style: pw.TextStyle(
                     fontSize: 9.5,
                     fontWeight: pw.FontWeight.bold,
@@ -1160,16 +1209,22 @@ class InvoicePdfBuilder {
             ),
             pw.SizedBox(width: 10),
             pw.SizedBox(
-              width: 150,
+              width: 155,
               child: pw.Text(
                 hasEtimsQr
                     ? [
-                        'Scan QR to verify invoice\non KRA eTIMS portal.',
-                        if (invoice.cuInvoiceNumber?.isNotEmpty == true)
-                          'CU: ${invoice.cuInvoiceNumber}',
+                        isCnDoc
+                            ? 'Scan QR to verify Credit Note\non KRA eTIMS portal.'
+                            : 'Scan QR to verify invoice\non KRA eTIMS portal.',
+                        if (activeCuNo.isNotEmpty)
+                          '${isCnDoc ? 'CN CU' : 'CU'}: $activeCuNo',
+                        if (isCnDoc && invoice.cuInvoiceNumber?.isNotEmpty == true)
+                          'Orig CU: ${invoice.cuInvoiceNumber}',
+                        if (!isCnDoc && invoice.hasCreditNote)
+                          'REVERSED (CN: ${invoice.etimsCreditNoteCuNo})',
                         if (invoice.etimsSdcDateTime?.isNotEmpty == true)
                           'SDC: ${invoice.etimsSdcDateTime}',
-                        if (invoice.etimsIntrData?.isNotEmpty == true)
+                        if (!isCnDoc && invoice.etimsIntrData?.isNotEmpty == true)
                           'ID: ${invoice.etimsIntrData}',
                       ].join('\n')
                     : 'Scan to visit our website\nand explore our fresh\ngrocery catalog online.',
@@ -1181,11 +1236,15 @@ class InvoicePdfBuilder {
         PdfRealisticStamp.buildOfficialAuthorizationBlock(
           stampImage: stampImage,
           sigImage: sigImage,
-          statusLabel: invoice.isPaid ? 'PAID & PROCESSED' : 'AUTHORIZED',
+          statusLabel: isCnDoc
+              ? 'CREDIT NOTE ISSUED'
+              : (invoice.hasCreditNote
+                  ? 'REVERSED (CREDIT NOTE)'
+                  : (invoice.isPaid ? 'PAID & PROCESSED' : 'AUTHORIZED')),
           dateText: stampDate,
           placementSeed: '${invoice.id}|${invoice.number}|${invoice.date}',
-          footerLocationLine: invoice.cuInvoiceNumber?.isNotEmpty == true
-              ? 'eTIMS CU: ${invoice.cuInvoiceNumber}'
+          footerLocationLine: activeCuNo.isNotEmpty
+              ? 'eTIMS CU: $activeCuNo'
               : 'NAIROBI, KENYA | TEL: 0708 567 696',
         ),
       ],

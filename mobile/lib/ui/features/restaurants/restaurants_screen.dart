@@ -5,8 +5,11 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../../data/repositories/vault_repository.dart';
+import '../../../data/services/kra_oscu_service.dart';
+import '../../../data/services/supabase_service.dart';
 import '../../../domain/models/models.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/user_friendly_error.dart';
 import 'restaurants_view_model.dart';
 
 /// Mobile-first Material 3 Restaurant Clients management screen.
@@ -649,6 +652,10 @@ class _RestaurantEditorSheetState extends State<_RestaurantEditorSheet> {
   late EtimsCadence _etimsCadence;
   String? _inlineError;
   bool _saving = false;
+  bool _verifyingPin = false;
+  OscuTaxpayerLookupResult? _pinLookup;
+  KraNameMatchResult? _pinNameMatch;
+  String? _pinLookupError;
 
   @override
   void initState() {
@@ -705,9 +712,99 @@ class _RestaurantEditorSheetState extends State<_RestaurantEditorSheet> {
     return result == true;
   }
 
+  Future<void> _showNonCompanyPinBlockedModal(String pin) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.block, color: AppTheme.danger, size: 32),
+        title: const Text('Company KRA PIN Required'),
+        content: Text(
+          'PIN "$pin" starts with "A", which is an Individual (Personal) KRA PIN.\n\n'
+          'Kenyan company/business KRA PINs always start with "P" (e.g. P051234567X). '
+          'Using a personal PIN will prevent the client from claiming invoices as a company expense on KRA iTax.\n\n'
+          'Please enter the client\'s official Company KRA PIN (P...).',
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Fix PIN'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _verifyPinWithKra() async {
+    final norm = Restaurant.normalizeKraPin(_kraPinCtrl.text);
+    if (norm.isEmpty || !Restaurant.isValidKraPin(norm)) {
+      setState(() {
+        _pinLookup = null;
+        _pinNameMatch = null;
+        _pinLookupError = 'Enter a valid 11-character Company KRA PIN (e.g. P051234567X) first.';
+      });
+      return;
+    }
+    if (!norm.startsWith('P')) {
+      await _showNonCompanyPinBlockedModal(norm);
+      return;
+    }
+    VaultRepository? vault;
+    SupabaseService? supabase;
+    try {
+      vault = context.read<VaultRepository>();
+      supabase = context.read<SupabaseService>();
+    } catch (_) {
+      setState(() {
+        _pinLookupError = 'Sign in and set your Company KRA PIN in KRA Tax Center to run live KRA verification.';
+      });
+      return;
+    }
+    final profile = vault.settings.kraProfile;
+    if (!profile.hasValidSellerPin) {
+      setState(() {
+        _pinLookupError = 'Set your Company KRA PIN in KRA Tax Center first to verify client PINs.';
+      });
+      return;
+    }
+    setState(() {
+      _verifyingPin = true;
+      _pinLookup = null;
+      _pinNameMatch = null;
+      _pinLookupError = null;
+    });
+    try {
+      final oscu = KraOscuService(supabase: supabase);
+      final res = await oscu.verifyCustomerKraPin(
+        customerPin: norm,
+        profile: profile,
+      );
+      if (!mounted) return;
+      final match = res.found && res.taxpayerName.isNotEmpty
+          ? KraTaxCalculator.matchLegalName(res.taxpayerName, _nameCtrl.text)
+          : null;
+      setState(() {
+        _verifyingPin = false;
+        _pinLookup = res;
+        _pinNameMatch = match;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _verifyingPin = false;
+        _pinLookupError = UserFriendlyError.format(e);
+      });
+    }
+  }
+
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() => _inlineError = null);
+
+    final normPin = Restaurant.normalizeKraPin(_kraPinCtrl.text);
+    if (normPin.isNotEmpty && !normPin.startsWith('P')) {
+      await _showNonCompanyPinBlockedModal(normPin);
+      return;
+    }
 
     final check = widget.viewModel.prepareSave(
       existingId: widget.existing?.id,
@@ -856,22 +953,137 @@ class _RestaurantEditorSheetState extends State<_RestaurantEditorSheet> {
                 },
               ),
               const SizedBox(height: 12),
-              TextFormField(
-                controller: _kraPinCtrl,
-                textCapitalization: TextCapitalization.characters,
-                decoration: const InputDecoration(
-                  labelText: 'Company KRA PIN (Optional)',
-                  hintText: 'e.g. P051234567X',
-                  helperText: '11-character KRA PIN for invoice billing header',
-                ),
-                validator: (val) {
-                  final norm = Restaurant.normalizeKraPin(val);
-                  if (norm.isNotEmpty && !Restaurant.isValidKraPin(norm)) {
-                    return 'Invalid KRA PIN (e.g. P051234567X)';
-                  }
-                  return null;
-                },
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _kraPinCtrl,
+                      textCapitalization: TextCapitalization.characters,
+                      onChanged: (_) {
+                        if (_pinLookup != null || _pinLookupError != null) {
+                          setState(() {
+                            _pinLookup = null;
+                            _pinNameMatch = null;
+                            _pinLookupError = null;
+                          });
+                        }
+                      },
+                      decoration: const InputDecoration(
+                        labelText: 'Company KRA PIN (P...)',
+                        hintText: 'e.g. P051234567X',
+                        helperText: 'Company PIN starting with P for eTIMS expense claims',
+                      ),
+                      validator: (val) {
+                        final norm = Restaurant.normalizeKraPin(val);
+                        if (norm.isNotEmpty && !Restaurant.isValidKraPin(norm)) {
+                          return 'Invalid KRA PIN (e.g. P051234567X)';
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: OutlinedButton.icon(
+                      key: const Key('btn_verify_restaurant_kra_pin'),
+                      onPressed: (_saving || _verifyingPin) ? null : _verifyPinWithKra,
+                      icon: _verifyingPin
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.verified_user_outlined, size: 16),
+                      label: const Text('Verify'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+                      ),
+                    ),
+                  ),
+                ],
               ),
+              if (_pinLookupError != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _pinLookupError!,
+                  style: const TextStyle(fontSize: 12, color: AppTheme.danger, fontWeight: FontWeight.w600),
+                ),
+              ],
+              if (_pinLookup != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: _pinLookup!.found
+                        ? (_pinNameMatch?.isStrongMatch == true
+                            ? AppTheme.sageTint
+                            : const Color(0xFFFFF8E1))
+                        : (_pinLookup!.sandbox
+                            ? const Color(0xFFFFF8E1)
+                            : AppTheme.dangerSurface),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _pinLookup!.found
+                          ? (_pinNameMatch?.isStrongMatch == true
+                              ? AppTheme.forestGreen
+                              : AppTheme.warning)
+                          : (_pinLookup!.sandbox ? AppTheme.warning : AppTheme.danger),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        _pinLookup!.found
+                            ? (_pinNameMatch?.isStrongMatch == true
+                                ? Icons.verified
+                                : Icons.warning_amber_rounded)
+                            : (_pinLookup!.sandbox
+                                ? Icons.info_outline
+                                : Icons.error_outline),
+                        size: 18,
+                        color: _pinLookup!.found
+                            ? (_pinNameMatch?.isStrongMatch == true
+                                ? AppTheme.forestGreenDeep
+                                : AppTheme.warning)
+                            : (_pinLookup!.sandbox ? AppTheme.warning : AppTheme.danger),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _pinLookup!.found
+                                  ? 'KRA Registered Name: ${_pinLookup!.taxpayerName}'
+                                  : (_pinLookup!.sandbox
+                                      ? 'Valid Company PIN Format (Sandbox)'
+                                      : 'PIN Not Found on KRA'),
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.slateInk,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _pinLookup!.found
+                                  ? (_pinNameMatch?.summary ?? 'Verified active on KRA.')
+                                  : _pinLookup!.message,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AppTheme.slateMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               const Text(
                 'eTIMS Tax Invoice Schedule',

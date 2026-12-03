@@ -894,6 +894,62 @@ class _InvoiceListCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                  if (invoice.hasCreditNote) ...[
+                    Container(
+                      margin: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.dangerSurface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.danger.withValues(alpha: 0.45)),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.assignment_return_outlined, size: 12, color: AppTheme.danger),
+                          SizedBox(width: 4),
+                          Text(
+                            'CREDIT NOTE',
+                            style: TextStyle(
+                              color: AppTheme.danger,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else if (invoice.isFiscalized) ...[
+                    Container(
+                      margin: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.sageTint,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.qr_code_2, size: 12, color: AppTheme.forestGreenDeep),
+                          SizedBox(width: 3),
+                          Text(
+                            'eTIMS',
+                            style: TextStyle(
+                              color: AppTheme.forestGreenDeep,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 9,
@@ -918,11 +974,28 @@ class _InvoiceListCard extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    '${InvoiceFormatters.formatDisplayDate(invoice.date)} - ${invoice.items.length} item(s)',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AppTheme.slateMuted,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${InvoiceFormatters.formatDisplayDate(invoice.date)} - ${invoice.items.length} item(s)',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AppTheme.slateMuted,
+                          ),
+                        ),
+                        if (invoice.hasCreditNote)
+                          Text(
+                            'Reversed · CN: ${invoice.etimsCreditNoteCuNo ?? ''}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.danger,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                      ],
                     ),
                   ),
                   Column(
@@ -930,10 +1003,15 @@ class _InvoiceListCard extends StatelessWidget {
                     children: [
                       Text(
                         'KES ${InvoiceFormatters.formatMoney(invoice.totalSell)}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 15,
-                          color: AppTheme.slateInk,
+                          color: invoice.hasCreditNote
+                              ? AppTheme.slateMuted
+                              : AppTheme.slateInk,
+                          decoration: invoice.hasCreditNote
+                              ? TextDecoration.lineThrough
+                              : null,
                         ),
                       ),
                       Text(

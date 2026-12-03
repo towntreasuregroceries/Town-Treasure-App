@@ -201,12 +201,94 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
   const cmcKey = (env.KRA_CMC_KEY || '').trim();
   // Note: `/oscu/init` (selectInitOsdcInfo) does NOT require an existing cmcKey;
   // it is the one-time KRA handshake that returns the cmcKey for a new device.
-  if (!cmcKey && (path === '/oscu/sales' || path === '/oscu/credit-note' || path === '/oscu/items/sync')) {
+  if (
+    !cmcKey &&
+    (path === '/oscu/sales' ||
+      path === '/oscu/credit-note' ||
+      path === '/oscu/items/sync' ||
+      path === '/oscu/customer/verify')
+  ) {
     return jsonResponse(
       503,
       {
         error:
           'KRA OSCU key (KRA_CMC_KEY) is not added to this server yet. Initialize your OSCU device first or add your KRA GavaConnect CMC key.',
+      },
+      request,
+    );
+  }
+
+  if (request.method === 'POST' && path === '/oscu/customer/verify') {
+    const parsed = await readBoundedJson(request);
+    if (parsed.error) return parsed.error;
+    const body = parsed.data;
+    const tin = String(body?.tin || '').trim().toUpperCase();
+    const bhfId = String(body?.bhfId || '00').trim() || '00';
+    const custmTin = String(body?.custmTin || '').trim().toUpperCase();
+    if (!tin || !/^[AP]\d{9}[A-Z]$/.test(custmTin)) {
+      return jsonResponse(
+        400,
+        { error: 'Enter a valid 11-character Kenyan KRA PIN (e.g. P051234567X) to verify.' },
+        request,
+      );
+    }
+    const sandbox = body?.sandbox === true;
+    const guardErr = enforceEnvironmentAndTinGuard(request, env, auth, tin, sandbox);
+    if (guardErr) return guardErr;
+
+    const base = sandbox ? SANDBOX_API_BASE : PROD_API_BASE;
+    const kraRes = await fetchImpl(`${base}/selectCustomer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', tin, bhfId, cmcKey },
+      body: JSON.stringify({ tin, bhfId, custmTin }),
+    });
+    const kraJson = await kraRes.json();
+    if (!kraRes.ok) {
+      return jsonResponse(
+        502,
+        { error: kraJson.resultMsg || `KRA taxpayer lookup failed (HTTP ${kraRes.status}).` },
+        request,
+      );
+    }
+    if (kraJson.resultCd === '001') {
+      return jsonResponse(
+        200,
+        {
+          ok: true,
+          found: false,
+          sandbox,
+          custmTin,
+          message: sandbox
+            ? 'PIN format is valid, but KRA Sandbox only holds test PINs (live verification works in Production).'
+            : 'No taxpayer found on KRA for this PIN. Please double-check for typos.',
+        },
+        request,
+      );
+    }
+    if (kraJson.resultCd && kraJson.resultCd !== '000') {
+      return jsonResponse(
+        502,
+        {
+          error: kraJson.resultMsg || 'KRA taxpayer lookup failed.',
+          kraResponse: kraJson,
+        },
+        request,
+      );
+    }
+    const list = Array.isArray(kraJson.data?.custList) ? kraJson.data.custList : [];
+    const first = list[0] || kraJson.data?.info || null;
+    const taxprNm = String(first?.taxprNm || first?.custNm || '').trim();
+    const status = String(first?.taxprSttsCd || '').trim();
+    return jsonResponse(
+      200,
+      {
+        ok: true,
+        found: Boolean(taxprNm),
+        sandbox,
+        custmTin,
+        taxprNm,
+        status,
+        data: first,
       },
       request,
     );
@@ -357,11 +439,27 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
       prchrAcptcYn: existingReceipt.prchrAcptcYn || 'N',
     };
 
+    const eatToday = new Date(Date.now() + 3 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10)
+      .replace(/-/g, '');
+    const rawSalesDt = String(reqPayload.salesDt || '').trim();
+    if (!sandbox && /^\d{8}$/.test(rawSalesDt) && rawSalesDt > eatToday) {
+      return jsonResponse(
+        400,
+        {
+          error: `Invoice date (${rawSalesDt}) is in the future. Live KRA eTIMS invoices cannot be post-dated beyond today (${eatToday}).`,
+        },
+        request,
+      );
+    }
+
     const finalPayload = {
       ...reqPayload,
       tin,
       bhfId,
       invcNo,
+      salesDt: /^\d{8}$/.test(rawSalesDt) && rawSalesDt <= eatToday ? rawSalesDt : (sandbox && /^\d{8}$/.test(rawSalesDt) ? rawSalesDt : eatToday),
       rcptTyCd: isCreditNote ? 'R' : (reqPayload.rcptTyCd || 'S'),
       salesSttsCd: isCreditNote ? '02' : (reqPayload.salesSttsCd || '02'),
       orgInvcNo: isCreditNote ? Number(body?.originalInvcNo || reqPayload.orgInvcNo || 0) : 0,
@@ -401,7 +499,10 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
     }
 
     const data = kraJson.data || {};
-    const cuSerial = (body?.cuSerial || tin).toString().trim();
+    const pinnedSdc = (env.KRA_SDC_ID || '').trim().toUpperCase();
+    const cuSerial = !sandbox && pinnedSdc
+      ? pinnedSdc
+      : (body?.cuSerial || pinnedSdc || tin).toString().trim();
     const rcptNo = data.curRcptNo ?? data.rcptNo ?? invcNo;
     const rcptSign = String(data.rcptSign || '');
     const host = sandbox ? 'https://etims-sbx.kra.go.ke' : 'https://etims.kra.go.ke';

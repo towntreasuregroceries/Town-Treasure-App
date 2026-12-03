@@ -10,6 +10,7 @@ import '../../../domain/models/models.dart';
 import '../../core/client_stamp_scanner_sheet.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_print_helper.dart';
+import '../../core/widgets/branded_pdf_viewer_screen.dart';
 import '../../core/widgets/print_options_sheet.dart';
 import '../documents/document_ocr_converter.dart';
 import '../documents/document_ocr_import_sheet.dart';
@@ -524,32 +525,102 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
               if (inv.isFiscalized)
                 Card(
                   margin: const EdgeInsets.only(bottom: 12),
-                  color: AppTheme.sageTint,
-                  child: ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.qr_code_2, color: AppTheme.forestGreen),
-                    title: Text(
-                      inv.hasCreditNote
-                          ? 'eTIMS Reversed (Credit Note Issued)'
-                          : 'eTIMS QR Issued',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.forestGreenDeep,
-                      ),
+                  color: inv.hasCreditNote
+                      ? AppTheme.dangerSurface
+                      : AppTheme.sageTint,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: inv.hasCreditNote
+                          ? AppTheme.danger.withValues(alpha: 0.5)
+                          : AppTheme.forestGreen.withValues(alpha: 0.35),
                     ),
-                    subtitle: Text(
-                      'CU: ${inv.cuInvoiceNumber ?? ''}${inv.hasCreditNote ? ' · CN: ${inv.etimsCreditNoteCuNo}' : ''}',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    trailing: TextButton(
-                      onPressed: () => KraTaxCenterScreen.showInvoiceEtimsSheet(
-                        context,
-                        vault: vault,
-                        invoice: inv,
-                        onFeedback: (msg, {isError = false}) =>
-                            _showSnack(msg, isError: isError),
-                      ),
-                      child: const Text('View'),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              inv.hasCreditNote
+                                  ? Icons.assignment_return_outlined
+                                  : Icons.qr_code_2,
+                              color: inv.hasCreditNote
+                                  ? AppTheme.danger
+                                  : AppTheme.forestGreen,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    inv.hasCreditNote
+                                        ? 'eTIMS Reversed — Credit Note Issued'
+                                        : 'eTIMS QR Issued',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      color: inv.hasCreditNote
+                                          ? AppTheme.danger
+                                          : AppTheme.forestGreenDeep,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'CU: ${inv.cuInvoiceNumber ?? ''}${inv.hasCreditNote ? '\nCredit Note CU: ${inv.etimsCreditNoteCuNo}' : ''}',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => KraTaxCenterScreen.showInvoiceEtimsSheet(
+                                context,
+                                vault: vault,
+                                invoice: inv,
+                                onFeedback: (msg, {isError = false}) =>
+                                    _showSnack(msg, isError: isError),
+                              ),
+                              child: const Text('View'),
+                            ),
+                          ],
+                        ),
+                        if (inv.hasCreditNote) ...[
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppTheme.danger,
+                                side: const BorderSide(color: AppTheme.danger),
+                              ),
+                              onPressed: () async {
+                                await Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => BrandedPdfViewerScreen(
+                                      title: 'Credit Note · ${inv.number}',
+                                      filename: 'CreditNote_${inv.number}.pdf',
+                                      supportsThermalRoll: false,
+                                      buildPdf: (format) =>
+                                          InvoicePdfBuilder.buildPdfBytes(
+                                        invoice: inv,
+                                        restaurant: rest,
+                                        settings: vault.settings,
+                                        pageFormat: format,
+                                        creditNoteMode: true,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                              label: const Text('View / Share Official Credit Note PDF'),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 )

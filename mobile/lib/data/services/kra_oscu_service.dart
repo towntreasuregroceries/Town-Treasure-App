@@ -5,6 +5,24 @@ import 'package:http/http.dart' as http;
 import '../../domain/models/models.dart';
 import 'supabase_service.dart';
 
+class OscuTaxpayerLookupResult {
+  const OscuTaxpayerLookupResult({
+    required this.found,
+    required this.custmTin,
+    required this.sandbox,
+    this.taxpayerName = '',
+    this.status = '',
+    this.message = '',
+  });
+
+  final bool found;
+  final String custmTin;
+  final bool sandbox;
+  final String taxpayerName;
+  final String status;
+  final String message;
+}
+
 class OscuFiscalResult {
   const OscuFiscalResult({
     required this.cuInvoiceNumber,
@@ -222,7 +240,9 @@ class KraOscuService {
               'itemCd': c.itemCd,
               'itemClsCd': c.itemClsCd,
               'itemNm': c.label,
-              'taxTyCd': c.itemCd == 'TTG-TAX-16' ? 'B' : 'A',
+              'taxTyCd': !profile.vatRegistered
+                  ? 'D'
+                  : (c.itemCd == 'TTG-TAX-16' ? 'B' : 'A'),
             })
         .toList();
     return _postJson(
@@ -234,6 +254,40 @@ class KraOscuService {
         'bhfId': profile.etimsBranchId.trim().isEmpty ? '00' : profile.etimsBranchId.trim(),
         'items': categories,
       },
+    );
+  }
+
+  /// Queries KRA `/selectCustomer` via `ttg-kra-oscu` to verify that a buyer KRA PIN
+  /// is real and returns the official KRA-registered legal name for name-matching.
+  Future<OscuTaxpayerLookupResult> verifyCustomerKraPin({
+    required String customerPin,
+    required KraCompanyProfile profile,
+  }) async {
+    final cleanCustPin = Restaurant.normalizeKraPin(customerPin);
+    if (!Restaurant.isValidKraPin(cleanCustPin)) {
+      throw StateError(
+        'Enter a valid 11-character Kenyan KRA PIN (e.g. P051234567X).',
+      );
+    }
+    final token = await _requireAccessToken(profile);
+    final relayUrl = _resolveRelayUrl(profile);
+    final decoded = await _postJson(
+      '$relayUrl/oscu/customer/verify',
+      token: token,
+      body: {
+        'sandbox': profile.oscuSandbox,
+        'tin': profile.normalizedSellerPin,
+        'bhfId': profile.etimsBranchId.trim().isEmpty ? '00' : profile.etimsBranchId.trim(),
+        'custmTin': cleanCustPin,
+      },
+    );
+    return OscuTaxpayerLookupResult(
+      found: decoded['found'] == true,
+      custmTin: cleanCustPin,
+      sandbox: decoded['sandbox'] == true,
+      taxpayerName: (decoded['taxprNm'] ?? '').toString().trim(),
+      status: (decoded['status'] ?? '').toString().trim(),
+      message: (decoded['message'] ?? '').toString().trim(),
     );
   }
 }
