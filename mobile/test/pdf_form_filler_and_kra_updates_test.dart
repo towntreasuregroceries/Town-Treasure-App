@@ -54,7 +54,9 @@ void main() {
             kind: PdfOverlayKind.stamp,
             x: 0.55,
             y: 0.70,
-            widthFraction: 0.25,
+            widthFraction: 0.28,
+            text: 'OFFICIAL',
+            stampDate: '03 DEC 2026',
             rotationDeg: -4.0,
           ),
           PdfFormOverlay(

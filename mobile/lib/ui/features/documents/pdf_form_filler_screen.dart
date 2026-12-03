@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' hide TextDirection;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -17,6 +17,7 @@ import '../../../data/repositories/vault_repository.dart';
 import '../../../data/services/personal_vault_service.dart';
 import '../../../domain/models/models.dart';
 import '../../core/app_lock_guard.dart';
+import '../../core/pdf_realistic_stamp.dart';
 import '../../core/stamp_signature_helper.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
@@ -57,8 +58,9 @@ class PdfFormOverlay {
     required this.kind,
     required this.x,
     required this.y,
-    this.widthFraction = 0.24,
+    this.widthFraction = 0.28,
     this.text = '',
+    this.stampDate = '',
     this.fontSizePt = 10.5,
     this.bold = true,
     this.colorHex = 0xFF0F265C,
@@ -72,6 +74,7 @@ class PdfFormOverlay {
   final double y;
   final double widthFraction;
   final String text;
+  final String stampDate;
   final double fontSizePt;
   final bool bold;
   final int colorHex;
@@ -85,6 +88,7 @@ class PdfFormOverlay {
     double? y,
     double? widthFraction,
     String? text,
+    String? stampDate,
     double? fontSizePt,
     bool? bold,
     int? colorHex,
@@ -98,6 +102,7 @@ class PdfFormOverlay {
       y: y ?? this.y,
       widthFraction: widthFraction ?? this.widthFraction,
       text: text ?? this.text,
+      stampDate: stampDate ?? this.stampDate,
       fontSizePt: fontSizePt ?? this.fontSizePt,
       bold: bold ?? this.bold,
       colorHex: colorHex ?? this.colorHex,
@@ -243,20 +248,20 @@ class PdfFormExporter {
                       );
 
                     case PdfOverlayKind.stamp:
-                      if (stampImage == null) return pw.SizedBox.shrink();
                       final widthPt =
-                          (ov.widthFraction.clamp(0.08, 0.70)) * pageW;
-                      final rad = ov.rotationDeg * math.pi / 180.0;
+                          (ov.widthFraction.clamp(0.14, 0.65)) * pageW;
                       return pw.Positioned(
                         left: left,
                         top: top,
-                        child: pw.Transform.rotateBox(
-                          angle: -rad,
-                          child: pw.Image(
-                            stampImage,
-                            width: widthPt,
-                            fit: pw.BoxFit.contain,
-                          ),
+                        child: PdfRealisticStamp.buildStandaloneOvalStamp(
+                          stampImage: stampImage,
+                          statusLabel: ov.text.trim().isNotEmpty
+                              ? sanitizePdfText(ov.text)
+                              : 'OFFICIAL',
+                          dateText: sanitizePdfText(ov.stampDate),
+                          width: widthPt,
+                          rotationDeg: ov.rotationDeg,
+                          grainSeed: ov.id.hashCode.abs() + 7,
                         ),
                       );
 
@@ -776,16 +781,18 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
         : 'P052406510R';
     final today = DateFormat('dd/MM/yyyy').format(DateTime.now());
     return [
-      (label: 'Company', value: 'Town Treasure Limited'),
+      (label: 'Company', value: 'TOWN TREASURE LIMITED'),
       (label: 'KRA PIN', value: pin),
       (label: 'Director', value: 'Veronicah Njuguna'),
       (label: 'Title', value: 'Director'),
       (label: 'Phone', value: '0708567696'),
       (label: 'Email', value: 'veronjuguna89@gmail.com'),
+      (label: 'Physical', value: 'City Park, City Park Road, Nairobi'),
+      (label: 'Postal', value: 'P.O. Box 59806 - 00200, Nairobi'),
+      (label: 'Station', value: 'East of Nairobi'),
       (label: 'TIS Name', value: 'Town Treasure'),
       (label: 'Version', value: '1.0.0'),
       (label: 'Today', value: today),
-      (label: 'Location', value: 'Nairobi, Kenya'),
     ];
   }
 
@@ -1056,27 +1063,146 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
     if (_stampPng == null || _stampPng!.isEmpty) {
       await _loadBrandAssets();
     }
-    if (_stampPng == null || _stampPng!.isEmpty) {
-      _showSnack(
-        'Company stamp image could not be loaded.',
-        color: AppTheme.danger,
-      );
-      return;
-    }
     _pushUndoSnapshot();
+    final todayStampDate = PdfRealisticStamp.formatRubberStampDate(
+      DateFormat('yyyy-MM-dd').format(DateTime.now()),
+    );
     final next = PdfFormOverlay(
       id: AppHelpers.genId(),
       pageIndex: _currentPage,
       kind: PdfOverlayKind.stamp,
-      x: 0.56,
+      x: 0.52,
       y: 0.68,
-      widthFraction: 0.25,
+      widthFraction: 0.28,
+      text: 'OFFICIAL',
+      stampDate: todayStampDate,
       rotationDeg: -4.0,
     );
     setState(() {
       _overlays.add(next);
       _selectedId = next.id;
     });
+  }
+
+  Future<void> _openStampCustomizeSheet(PdfFormOverlay editing) async {
+    final presets = const [
+      'OFFICIAL',
+      'AUTHORIZED',
+      'VERIFIED',
+      'APPROVED',
+      'RECEIVED',
+      'PAID',
+    ];
+    final result = await showModalBottomSheet<({String label, String date})>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surfaceCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => ScopedTextControllers(
+        initialTexts: [
+          editing.text.trim().isNotEmpty ? editing.text.trim() : 'OFFICIAL',
+          editing.stampDate.trim().isNotEmpty
+              ? editing.stampDate.trim()
+              : PdfRealisticStamp.formatRubberStampDate(
+                  DateFormat('yyyy-MM-dd').format(DateTime.now()),
+                ),
+        ],
+        builder: (ctx, ctrls) {
+          final labelCtrl = ctrls[0];
+          final dateCtrl = ctrls[1];
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              16,
+              18,
+              MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Customize Company Oval Stamp',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.slateInk,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const Key('field_stamp_status_label'),
+                    controller: labelCtrl,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'Stamp Status Caption',
+                      hintText: 'e.g. OFFICIAL, AUTHORIZED, VERIFIED',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: presets
+                        .map(
+                          (preset) => ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            backgroundColor: AppTheme.sageTint,
+                            label: Text(
+                              preset,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.forestGreenDeep,
+                              ),
+                            ),
+                            onPressed: () {
+                              labelCtrl.text = preset;
+                            },
+                          ),
+                        )
+                        .toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    key: const Key('field_stamp_date_text'),
+                    controller: dateCtrl,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'Red Stamp Date (Leave blank to hide date)',
+                      hintText: 'e.g. 03 DEC 2026',
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    key: const Key('btn_stamp_customize_save'),
+                    onPressed: () {
+                      Navigator.of(ctx).pop((
+                        label: labelCtrl.text.trim().isEmpty
+                            ? 'OFFICIAL'
+                            : labelCtrl.text.trim().toUpperCase(),
+                        date: PdfRealisticStamp.formatRubberStampDate(
+                          dateCtrl.text.trim(),
+                        ),
+                      ));
+                    },
+                    icon: const Icon(Icons.check),
+                    label: const Text('Update Company Stamp'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (result == null || !mounted) return;
+    _updateSelected(
+      (cur) => cur.copyWith(text: result.label, stampDate: result.date),
+    );
   }
 
   Future<void> _addDirectorSignature() async {
@@ -1687,6 +1813,8 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
                             if (ov.kind == PdfOverlayKind.text ||
                                 ov.kind == PdfOverlayKind.dateStamp) {
                               _openTextSheet(editing: ov);
+                            } else if (ov.kind == PdfOverlayKind.stamp) {
+                              _openStampCustomizeSheet(ov);
                             }
                           },
                           onPanStart: (_) {
@@ -1778,31 +1906,18 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
         break;
 
       case PdfOverlayKind.stamp:
-        final w = (ov.widthFraction.clamp(0.08, 0.70)) * renderW;
+        final w = (ov.widthFraction.clamp(0.14, 0.65)) * renderW;
         content = Transform.rotate(
           angle: ov.rotationDeg * math.pi / 180.0,
-          child: _stampPng != null
-              ? Image.memory(
-                  _stampPng!,
-                  width: w,
-                  fit: BoxFit.contain,
-                  gaplessPlayback: true,
-                )
-              : Container(
-                  width: w,
-                  height: w * 0.55,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: const Color(0xFF1D3C8A), width: 2),
-                  ),
-                  child: const Text(
-                    'STAMP',
-                    style: TextStyle(
-                      color: Color(0xFF1D3C8A),
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
+          child: Opacity(
+            opacity: 0.88,
+            child: _CustomOvalStampPreview(
+              width: w,
+              logoBytes: _stampPng,
+              statusLabel: ov.text.trim().isNotEmpty ? ov.text.trim() : 'OFFICIAL',
+              dateLabel: ov.stampDate.trim(),
+            ),
+          ),
         );
         break;
 
@@ -1888,6 +2003,12 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
                 icon: Icons.edit_outlined,
                 label: 'Edit',
                 onTap: () => _openTextSheet(editing: sel),
+              ),
+            if (sel.kind == PdfOverlayKind.stamp)
+              _BarChipButton(
+                icon: Icons.edit_outlined,
+                label: 'Edit Stamp',
+                onTap: () => _openStampCustomizeSheet(sel),
               ),
             _BarChipButton(
               icon: Icons.remove,
@@ -2146,6 +2267,269 @@ class _CheckmarkPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CheckmarkPainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+/// Live interactive Flutter mirror of [PdfRealisticStamp.buildStandaloneOvalStamp]
+/// so dragging, resizing, and tilting on the phone canvas matches the exported
+/// PDF bank-grade oval rubber stamp 1:1.
+class _CustomOvalStampPreview extends StatelessWidget {
+  const _CustomOvalStampPreview({
+    required this.width,
+    required this.logoBytes,
+    required this.statusLabel,
+    required this.dateLabel,
+  });
+
+  final double width;
+  final Uint8List? logoBytes;
+  final String statusLabel;
+  final String dateLabel;
+
+  static const Color _inkBlue = Color(0xFF1D3C8A);
+  static const Color _inkRed = Color(0xFFB91C1C);
+
+  @override
+  Widget build(BuildContext context) {
+    final height = width *
+        (PdfRealisticStamp.defaultSealHeight /
+            PdfRealisticStamp.defaultSealWidth);
+    final scale = width / PdfRealisticStamp.defaultSealWidth;
+
+    return SizedBox(
+      width: width,
+      height: height,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned.fill(
+            child: CustomPaint(
+              painter: _OvalStampFramePainter(
+                topArcText: PdfRealisticStamp.defaultTopArcText,
+                bottomArcText: PdfRealisticStamp.defaultBottomArcText,
+                inkColor: _inkBlue,
+              ),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              24 * scale,
+              14 * scale,
+              24 * scale,
+              16 * scale,
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (logoBytes != null && logoBytes!.isNotEmpty)
+                  Image.memory(
+                    logoBytes!,
+                    height: 18.0 * scale,
+                    width: 58.0 * scale,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                  )
+                else
+                  Text(
+                    'TOWN TREASURE',
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: (6.3 * scale).clamp(4.0, 22.0),
+                      fontWeight: FontWeight.w800,
+                      color: _inkBlue,
+                      letterSpacing: 0.6 * scale,
+                    ),
+                  ),
+                if (dateLabel.isNotEmpty) ...[
+                  SizedBox(height: 1.4 * scale),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      dateLabel,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: (9.1 * scale).clamp(5.0, 28.0),
+                        fontWeight: FontWeight.w800,
+                        color: _inkRed,
+                        letterSpacing: 0.65 * scale,
+                        height: 1.05,
+                      ),
+                    ),
+                  ),
+                ],
+                SizedBox(height: 1.8 * scale),
+                Container(
+                  width: 74 * scale,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 3 * scale,
+                    vertical: 1.0 * scale,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(
+                        color: _inkBlue,
+                        width: math.max(0.5, 0.55 * scale),
+                      ),
+                    ),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      statusLabel.toUpperCase(),
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: (5.7 * scale).clamp(4.0, 18.0),
+                        fontWeight: FontWeight.w800,
+                        color: _inkBlue,
+                        letterSpacing: 0.65 * scale,
+                        height: 1.1,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OvalStampFramePainter extends CustomPainter {
+  const _OvalStampFramePainter({
+    required this.topArcText,
+    required this.bottomArcText,
+    required this.inkColor,
+  });
+
+  final String topArcText;
+  final String bottomArcText;
+  final Color inkColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final scale = w / PdfRealisticStamp.defaultSealWidth;
+    final cx = w / 2.0;
+    final cy = h / 2.0;
+
+    final rxOuter = (w / 2.0) - (1.8 * scale);
+    final ryOuter = (h / 2.0) - (1.8 * scale);
+    final rxRim = rxOuter - (2.4 * scale);
+    final ryRim = ryOuter - (2.3 * scale);
+    final rxInner = rxRim - (15.8 * scale);
+    final ryInner = ryRim - (13.6 * scale);
+    final rxText = (rxRim + rxInner) / 2.0;
+    final ryText = (ryRim + ryInner) / 2.0;
+
+    void drawOval(double rx, double ry, double strokeW) {
+      if (rx <= 1 || ry <= 1) return;
+      final paint = Paint()
+        ..color = inkColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(0.5, strokeW);
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(cx, cy), width: rx * 2, height: ry * 2),
+        paint,
+      );
+    }
+
+    drawOval(rxOuter, ryOuter, 1.7 * scale);
+    drawOval(rxRim, ryRim, 0.55 * scale);
+    drawOval(rxInner, ryInner, 0.85 * scale);
+
+    void drawStar(double sx, double sy, double rOuter) {
+      final path = Path();
+      final rInner = rOuter * 0.42;
+      for (var i = 0; i < 10; i++) {
+        final r = i.isEven ? rOuter : rInner;
+        final a = -math.pi / 2 + i * math.pi / 5;
+        final px = sx + r * math.cos(a);
+        final py = sy + r * math.sin(a);
+        if (i == 0) {
+          path.moveTo(px, py);
+        } else {
+          path.lineTo(px, py);
+        }
+      }
+      path.close();
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = inkColor
+          ..style = PaintingStyle.fill,
+      );
+    }
+
+    final starR = (2.6 * scale).clamp(1.2, 10.0);
+    drawStar(cx - rxText, cy, starR);
+    drawStar(cx + rxText, cy, starR);
+
+    void drawArcText({
+      required String text,
+      required double fontSize,
+      required bool isTop,
+    }) {
+      if (text.trim().isEmpty || rxText <= 4 || ryText <= 4) return;
+      final chars = text.split('');
+      final style = TextStyle(
+        color: inkColor,
+        fontSize: fontSize.clamp(3.6, 20.0),
+        fontWeight: FontWeight.w800,
+      );
+      final painters = chars
+          .map(
+            (ch) => TextPainter(
+              text: TextSpan(text: ch, style: style),
+              textDirection: TextDirection.ltr,
+            )..layout(),
+          )
+          .toList();
+
+      final maxSpanRad = isTop ? 2.15 : 2.38;
+      final startAngle = isTop
+          ? (-math.pi / 2 - maxSpanRad / 2)
+          : (math.pi / 2 + maxSpanRad / 2);
+      final step =
+          chars.length > 1 ? maxSpanRad / (chars.length - 1) : 0.0;
+
+      for (var i = 0; i < chars.length; i++) {
+        final theta = isTop ? (startAngle + i * step) : (startAngle - i * step);
+        final px = cx + rxText * math.cos(theta);
+        final py = cy + ryText * math.sin(theta);
+
+        // Tangent along the ellipse in screen coords (y-down)
+        final tx = -rxText * math.sin(theta);
+        final ty = ryText * math.cos(theta);
+        var tangentAngle = math.atan2(ty, tx);
+        if (!isTop) {
+          tangentAngle += math.pi;
+        }
+
+        final tp = painters[i];
+        canvas.save();
+        canvas.translate(px, py);
+        canvas.rotate(tangentAngle);
+        tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
+        canvas.restore();
+      }
+    }
+
+    drawArcText(text: topArcText, fontSize: 6.4 * scale, isTop: true);
+    drawArcText(text: bottomArcText, fontSize: 4.9 * scale, isTop: false);
+  }
+
+  @override
+  bool shouldRepaint(covariant _OvalStampFramePainter oldDelegate) =>
+      oldDelegate.topArcText != topArcText ||
+      oldDelegate.bottomArcText != bottomArcText ||
+      oldDelegate.inkColor != inkColor;
 }
 
 class _ToolDockButton extends StatelessWidget {

@@ -230,6 +230,46 @@ class PdfRealisticStamp {
     return trimmed.toUpperCase();
   }
 
+  /// Renders Town Treasure's standalone custom oval bank-grade rubber stamp
+  /// (double outer oval, curved top/bottom lettering, side stars, inner logo,
+  /// crimson adjustable date, and status caption) in true PDF `Multiply` wet-ink
+  /// blend mode for placement anywhere on an arbitrary PDF form.
+  static pw.Widget buildStandaloneOvalStamp({
+    required pw.MemoryImage? stampImage,
+    String statusLabel = 'OFFICIAL',
+    String dateText = '',
+    String topArcText = defaultTopArcText,
+    String bottomArcText = defaultBottomArcText,
+    double width = defaultSealWidth,
+    double rotationDeg = -4.0,
+    double inkOpacity = 0.88,
+    int grainSeed = 7,
+  }) {
+    final sealWidth = width.clamp(64.0, 320.0);
+    final sealHeight = sealWidth * (defaultSealHeight / defaultSealWidth);
+    final formattedDate = formatRubberStampDate(dateText);
+    final angleRad = -rotationDeg * math.pi / 180.0;
+
+    return PdfWetInkBlend(
+      opacity: inkOpacity.clamp(0.45, 1.0),
+      child: pw.Transform.rotate(
+        angle: angleRad,
+        child: _buildCompactOvalBankSeal(
+          stampImage: stampImage,
+          statusLabel: statusLabel.trim().isNotEmpty
+              ? statusLabel.trim().toUpperCase()
+              : 'OFFICIAL',
+          dateLabel: formattedDate,
+          topArcText: topArcText,
+          bottomArcText: bottomArcText,
+          width: sealWidth,
+          height: sealHeight,
+          grainSeed: grainSeed,
+        ),
+      ),
+    );
+  }
+
   /// Renders Town Treasure's compact official blue-ink oval rubber stamp with
   /// curved outer-ring lettering, `assets/stamp.png` logo, red date, and
   /// integrated signature in true PDF `Multiply` blend mode.

@@ -14,14 +14,14 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u4';
+  static const String updateId = '1.2.19-u5';
 
-  static const String versionLabel = 'v1.2.19 · Update #4';
+  static const String versionLabel = 'v1.2.19 · Update #5';
   static const String releaseDate = '3 Dec 2026';
-  static const String headline = 'In-App PDF Form Filler, Live KRA PIN Check & Update Info';
+  static const String headline = 'Custom Company Oval Stamp on PDF Form Filler & KRA Upgrades';
 
   static const List<String> highlights = [
-    'NEW: Fill, Sign & Stamp any PDF form inside the app (with 1-tap Town Treasure autofill, checkmarks, Company Stamp & Director Signature).',
+    'UPGRADED: Fill, Sign & Stamp PDF now stamps your official Town Treasure curved oval rubber stamp (with red date, editable OFFICIAL/VERIFIED caption & true wet-ink blend) plus PIN Certificate quick-fill chips!',
     'Fixed live KRA PIN verification on Edit/Add Restaurant so client PINs verify cleanly against KRA.',
     'Clear "App Updated — What\'s New" confirmation showing installed version & improvements.',
     'Password-protected KRA Setup with visible lock badge so tax settings cannot be changed by mistake.',
