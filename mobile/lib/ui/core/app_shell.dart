@@ -8,6 +8,7 @@ import '../../data/repositories/staging_repository.dart';
 import '../../data/repositories/vault_repository.dart';
 import '../../data/services/crypto_service.dart';
 import '../../data/services/duplicate_detector_service.dart';
+import '../../data/services/instant_patch_service.dart';
 import '../../data/services/local_storage_service.dart';
 import '../../data/services/ocr_consensus_service.dart';
 import '../../data/services/personal_vault_service.dart';
@@ -24,6 +25,7 @@ import '../features/dashboard/update_checker_sheet.dart';
 import '../features/documents/document_ocr_converter.dart';
 import '../features/documents/document_ocr_import_sheet.dart';
 import '../features/documents/document_studio_screen.dart';
+import '../features/documents/pdf_form_filler_screen.dart';
 import '../features/expenses/expenses_hub_screen.dart';
 import '../features/expenses/expenses_view_model.dart';
 import '../features/invoices/invoice_detail_screen.dart';
@@ -43,6 +45,7 @@ import '../features/restaurants/restaurants_view_model.dart';
 import '../features/scanner/docket_scanner_sheet.dart';
 import '../features/vault/personal_vault_screen.dart';
 import 'developer_preview.dart';
+import 'latest_update_notes.dart';
 import 'theme/app_theme.dart';
 
 /// Authenticated workspace shell with Material 3 `NavigationBar`,
@@ -202,8 +205,19 @@ class _AppShellState extends State<AppShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         unawaited(_clerkVm.loadSubmissions());
+        unawaited(_maybeShowUpdatedNotice(storage));
       }
     });
+  }
+
+  Future<void> _maybeShowUpdatedNotice(LocalStorageService storage) async {
+    final shouldShow = await LatestUpdateNotes.hasUnseenUpdate(storage);
+    if (!shouldShow || !mounted) return;
+    final patchNo = await InstantPatchService().readCurrentPatchNumber();
+    if (!mounted) return;
+    await LatestUpdateNotes.markSeen(storage);
+    if (!mounted) return;
+    await LatestUpdateNotes.showUpdatedDialog(context, patchNumber: patchNo);
   }
 
   @override
@@ -437,6 +451,28 @@ class _AppShellState extends State<AppShell> {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => KraTaxCenterScreen(vault: vault),
+      ),
+    );
+  }
+
+  Future<void> _openPdfFormFiller() async {
+    final vault = context.read<VaultRepository>();
+    PersonalVaultService? vaultService;
+    try {
+      vaultService = context.read<PersonalVaultService>();
+    } catch (_) {
+      vaultService = PersonalVaultService(
+        cryptoService: context.read<CryptoService>(),
+        localStorage: context.read<LocalStorageService>(),
+        supabase: context.read<SupabaseGateway>(),
+      );
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PdfFormFillerScreen(
+          vault: vault,
+          personalVaultService: vaultService,
+        ),
       ),
     );
   }
@@ -736,6 +772,22 @@ class _AppShellState extends State<AppShell> {
                   _openDocumentStudio();
                 },
               ),
+              ListTile(
+                key: const Key('action_fill_stamp_pdf'),
+                leading: const CircleAvatar(
+                  backgroundColor: AppTheme.successSurface,
+                  foregroundColor: AppTheme.forestGreenDeep,
+                  child: Icon(Icons.edit_document),
+                ),
+                title: const Text('Fill, Sign & Stamp PDF'),
+                subtitle: const Text(
+                  'Fill any KRA or business form, add company stamp & signature',
+                ),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  _openPdfFormFiller();
+                },
+              ),
             ],
           ),
         ),
@@ -819,6 +871,7 @@ class _AppShellState extends State<AppShell> {
                       onOpenReports: _openReports,
                       onOpenStatements: () => _openStatements(),
                       onOpenDocumentStudio: _openDocumentStudio,
+                      onOpenPdfFormFiller: _openPdfFormFiller,
                       onOpenPersonalVault: _openPersonalVault,
                       onOpenKraTaxCenter: _openKraTaxCenter,
                       onOpenRecycleBin: _openRecycleBin,
@@ -890,6 +943,7 @@ class _MoreHubScreen extends StatelessWidget {
     required this.onOpenReports,
     required this.onOpenStatements,
     required this.onOpenDocumentStudio,
+    required this.onOpenPdfFormFiller,
     required this.onOpenPersonalVault,
     required this.onOpenKraTaxCenter,
     required this.onOpenRecycleBin,
@@ -906,6 +960,7 @@ class _MoreHubScreen extends StatelessWidget {
   final VoidCallback onOpenReports;
   final VoidCallback onOpenStatements;
   final VoidCallback onOpenDocumentStudio;
+  final VoidCallback onOpenPdfFormFiller;
   final VoidCallback onOpenPersonalVault;
   final VoidCallback onOpenKraTaxCenter;
   final VoidCallback onOpenRecycleBin;
@@ -1141,6 +1196,15 @@ class _MoreHubScreen extends StatelessWidget {
                       subtitle:
                           'MS Word-style letters, quotes & notices on official PDF',
                       onTap: onOpenDocumentStudio,
+                    ),
+                    const Divider(height: 1),
+                    _MoreTile(
+                      key: const Key('more_fill_stamp_pdf'),
+                      icon: Icons.edit_document,
+                      title: 'Fill, Sign & Stamp PDF',
+                      subtitle:
+                          'Fill any PDF form, tick boxes, add company stamp & sign',
+                      onTap: onOpenPdfFormFiller,
                     ),
                     const Divider(height: 1),
                     _MoreTile(

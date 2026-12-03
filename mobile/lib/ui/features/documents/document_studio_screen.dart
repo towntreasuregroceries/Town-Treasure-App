@@ -18,6 +18,7 @@ import '../../core/widgets/scoped_text_controllers.dart';
 import 'branded_document_pdf_builder.dart';
 import 'document_ocr_converter.dart';
 import 'document_ocr_import_sheet.dart';
+import 'pdf_form_filler_screen.dart';
 
 /// Custom [TextEditingController] that renders inline `**bold**`, `*italic*`,
 /// and `__underline__` spans live inside the editor while keeping exact UTF-16
@@ -175,6 +176,17 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
     );
   }
 
+  Future<void> _openPdfFormFiller() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PdfFormFillerScreen(
+          vault: _vault,
+          personalVaultService: widget.personalVaultService,
+        ),
+      ),
+    );
+  }
+
   Future<void> _openSmartOcrConverter({
     DocSmartConversionMode initialMode = DocSmartConversionMode.deliveryNote,
     bool startOnSavedInvoicesTab = false,
@@ -282,6 +294,12 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
             title: const Text('Branded Document Studio'),
             actions: [
               IconButton(
+                key: const Key('btn_studio_fill_stamp_pdf'),
+                tooltip: 'Fill, Sign & Stamp PDF',
+                onPressed: _openPdfFormFiller,
+                icon: const Icon(Icons.edit_document),
+              ),
+              IconButton(
                 key: const Key('btn_studio_ocr'),
                 tooltip: 'Scan Invoice / Document via OCR',
                 onPressed: () => _openSmartOcrConverter(
@@ -309,6 +327,62 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
             children: [
+              Card(
+                color: AppTheme.successSurface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(
+                    color: AppTheme.forestGreen.withValues(alpha: 0.25),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(
+                            Icons.edit_document,
+                            color: AppTheme.forestGreenDeep,
+                            size: 20,
+                          ),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Fill, Sign & Stamp Any PDF Form',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14,
+                                color: AppTheme.forestGreenDeep,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Open any PDF (like KRA forms or supplier agreements), type text with 1-tap company autofill, tick checkboxes, drop your Town Treasure stamp & signature, and export ready to upload.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.slateInk,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        key: const Key('btn_hub_fill_stamp_pdf'),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: _openPdfFormFiller,
+                        icon: const Icon(Icons.verified_outlined, size: 16),
+                        label: const Text('Open PDF Form Filler & Stamper'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
               Card(
                 color: AppTheme.surfaceCard,
                 child: Padding(

@@ -20,6 +20,7 @@ import '../../core/widgets/app_print_helper.dart';
 import '../../core/widgets/print_options_sheet.dart';
 import '../../core/widgets/scoped_text_controllers.dart';
 import '../../core/widgets/vault_key_recovery_dialog.dart';
+import '../documents/pdf_form_filler_screen.dart';
 
 /// Abstraction over device biometric / PIN confirmation for Personal Documents entry.
 abstract class VaultAuthGateway {
@@ -766,6 +767,43 @@ class _PersonalVaultScreenState extends State<PersonalVaultScreen> {
     }
   }
 
+  Future<void> _fillAndStampDocument(PersonalDocument doc) async {
+    setState(() => _isBusy = true);
+    try {
+      if (!await widget.vaultService.hasEncryptionKey()) {
+        if (!mounted) return;
+        setState(() => _isBusy = false);
+        final restored = await _promptRestoreVaultKey();
+        if (!restored || !mounted) return;
+        setState(() => _isBusy = true);
+      }
+      final plainBytes = await widget.vaultService.loadAndDecryptDocument(
+        doc,
+        workerUrl: PersonalVaultService.normalizeWorkerUrl(
+          widget.vault.personalDocsWorkerUrl,
+        ),
+      );
+      if (!mounted) return;
+      setState(() => _isBusy = false);
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => PdfFormFillerScreen(
+            vault: widget.vault,
+            personalVaultService: widget.vaultService,
+            initialPdfBytes: plainBytes,
+            initialTitle: doc.title,
+            initialMimeType: doc.mimeType,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isBusy = false);
+        _showSnack(UserFriendlyError.format(e), color: AppTheme.danger);
+      }
+    }
+  }
+
   Future<void> _deleteDocument(PersonalDocument doc) async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -1091,11 +1129,26 @@ class _PersonalVaultScreenState extends State<PersonalVaultScreen> {
           ].join(' · '),
           style: const TextStyle(fontSize: 12, color: AppTheme.slateMuted),
         ),
-        trailing: IconButton(
-          key: Key('btn_delete_doc_${doc.id}'),
-          tooltip: 'Delete',
-          onPressed: () => _deleteDocument(doc),
-          icon: const Icon(Icons.delete_outline, color: AppTheme.danger),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (doc.isPdf || doc.isImage)
+              IconButton(
+                key: Key('btn_fill_stamp_doc_${doc.id}'),
+                tooltip: 'Fill, Sign & Stamp',
+                onPressed: () => _fillAndStampDocument(doc),
+                icon: const Icon(
+                  Icons.edit_document,
+                  color: AppTheme.forestGreen,
+                ),
+              ),
+            IconButton(
+              key: Key('btn_delete_doc_${doc.id}'),
+              tooltip: 'Delete',
+              onPressed: () => _deleteDocument(doc),
+              icon: const Icon(Icons.delete_outline, color: AppTheme.danger),
+            ),
+          ],
         ),
       ),
     );

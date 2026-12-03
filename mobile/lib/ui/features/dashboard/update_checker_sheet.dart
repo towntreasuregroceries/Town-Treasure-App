@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../data/services/instant_patch_service.dart';
 import '../../../data/services/remote_update_service.dart';
 import '../../core/app_lock_guard.dart';
+import '../../core/latest_update_notes.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
 
@@ -263,7 +264,8 @@ class _UpdateCheckerSheetState extends State<UpdateCheckerSheet> {
                 ),
               ),
         ),
-        child: Column(
+        child: SingleChildScrollView(
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -422,6 +424,88 @@ class _UpdateCheckerSheetState extends State<UpdateCheckerSheet> {
                 ),
               ),
             ],
+            const SizedBox(height: 10),
+            Container(
+              key: const Key('card_installed_whats_new'),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.surfaceSage,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: AppTheme.forestGreen.withValues(alpha: 0.28),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.verified_outlined,
+                        size: 16,
+                        color: AppTheme.forestGreen,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Installed · ${LatestUpdateNotes.versionLabel}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12.5,
+                            color: AppTheme.forestGreenDeep,
+                          ),
+                        ),
+                      ),
+                      const Text(
+                        LatestUpdateNotes.releaseDate,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.slateMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'What\'s New in This Update:',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                      color: AppTheme.slateInk,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  ...LatestUpdateNotes.highlights.map(
+                    (line) => Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            '• ',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.forestGreen,
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              line,
+                              style: const TextStyle(
+                                fontSize: 11.8,
+                                height: 1.3,
+                                color: AppTheme.slateMuted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             if (_isDownloading) ...[
               const SizedBox(height: 12),
               LinearProgressIndicator(value: _downloadProgress),
@@ -469,6 +553,7 @@ class _UpdateCheckerSheetState extends State<UpdateCheckerSheet> {
               ],
             ),
           ],
+        ),
         ),
       ),
     );

@@ -749,11 +749,18 @@ class _RestaurantEditorSheetState extends State<_RestaurantEditorSheet> {
       return;
     }
     VaultRepository? vault;
-    SupabaseService? supabase;
+    SupabaseGateway supabase;
     try {
       vault = context.read<VaultRepository>();
-      supabase = context.read<SupabaseService>();
     } catch (_) {
+      vault = null;
+    }
+    try {
+      supabase = context.read<SupabaseGateway>();
+    } catch (_) {
+      supabase = SupabaseService();
+    }
+    if (vault == null) {
       setState(() {
         _pinLookupError = 'Sign in and set your Company KRA PIN in KRA Tax Center to run live KRA verification.';
       });

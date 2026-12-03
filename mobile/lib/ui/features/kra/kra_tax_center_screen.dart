@@ -2338,9 +2338,15 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
           ),
           IconButton(
             key: const Key('btn_edit_kra_profile'),
-            tooltip: 'Tax & OSCU Setup',
+            tooltip: profile.isSetupPasswordProtected
+                ? 'Tax & OSCU Setup (Locked)'
+                : 'Tax & OSCU Setup',
             onPressed: _editCompanyTaxProfile,
-            icon: const Icon(Icons.tune),
+            icon: Icon(
+              profile.isSetupPasswordProtected
+                  ? Icons.lock_outline
+                  : Icons.tune,
+            ),
           ),
         ],
       ),
@@ -2365,9 +2371,15 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
                 '${profile.vatRegistered ? 'VAT Registered' : 'Non-VAT'} · OSCU ${profile.oscuSandbox ? 'Test' : 'Live'}${profile.cuSerialNumber.isNotEmpty ? ' · ${profile.cuSerialNumber}' : ''}',
                 style: const TextStyle(fontSize: 12, color: AppTheme.slateMuted),
               ),
-              trailing: TextButton(
+              trailing: TextButton.icon(
                 onPressed: _editCompanyTaxProfile,
-                child: const Text('Setup'),
+                icon: Icon(
+                  profile.isSetupPasswordProtected
+                      ? Icons.lock_outline
+                      : Icons.tune,
+                  size: 16,
+                ),
+                label: const Text('Setup'),
               ),
             ),
           ),
