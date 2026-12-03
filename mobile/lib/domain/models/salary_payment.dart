@@ -1,6 +1,6 @@
 import 'app_helpers.dart';
 
-/// Monthly salary disbursement entity matching `salaryPayments` in `data.js` and `payroll.js`.
+/// Monthly salary or daily casual wage disbursement entity matching `salaryPayments` in `data.js` and `payroll.js`.
 class SalaryPayment {
   const SalaryPayment({
     required this.id,
@@ -9,6 +9,9 @@ class SalaryPayment {
     required this.month,
     required this.amount,
     required this.datePaid,
+    this.payType = 'monthly',
+    this.daysWorked = 1.0,
+    this.notes = '',
     this.createdAt,
     this.updatedAt,
   });
@@ -19,10 +22,17 @@ class SalaryPayment {
   final String month;
   final double amount;
   final String datePaid;
+  final String payType;
+  final double daysWorked;
+  final String notes;
   final String? createdAt;
   final String? updatedAt;
 
+  bool get isDaily => payType.trim().toLowerCase() == 'daily';
+
   factory SalaryPayment.fromJson(Map<String, dynamic> json) {
+    final rawType = (json['payType'] ?? 'monthly').toString().trim().toLowerCase();
+    final parsedDays = AppHelpers.parseDouble(json['daysWorked']);
     return SalaryPayment(
       id: (json['id'] ?? '').toString(),
       staffId: (json['staffId'] ?? '').toString(),
@@ -30,6 +40,9 @@ class SalaryPayment {
       month: (json['month'] ?? '').toString(),
       amount: AppHelpers.parseDouble(json['amount']),
       datePaid: (json['datePaid'] ?? '').toString(),
+      payType: rawType == 'daily' ? 'daily' : 'monthly',
+      daysWorked: parsedDays > 0 ? parsedDays : 1.0,
+      notes: (json['notes'] ?? '').toString(),
       createdAt: json['createdAt']?.toString(),
       updatedAt: json['updatedAt']?.toString(),
     );
@@ -43,6 +56,9 @@ class SalaryPayment {
       'month': month,
       'amount': amount,
       'datePaid': datePaid,
+      if (isDaily) 'payType': 'daily',
+      if (isDaily) 'daysWorked': daysWorked,
+      if (notes.trim().isNotEmpty) 'notes': notes.trim(),
       if (createdAt != null) 'createdAt': createdAt,
       if (updatedAt != null) 'updatedAt': updatedAt,
     };
@@ -55,6 +71,9 @@ class SalaryPayment {
     String? month,
     double? amount,
     String? datePaid,
+    String? payType,
+    double? daysWorked,
+    String? notes,
     String? createdAt,
     String? updatedAt,
   }) {
@@ -65,6 +84,9 @@ class SalaryPayment {
       month: month ?? this.month,
       amount: amount ?? this.amount,
       datePaid: datePaid ?? this.datePaid,
+      payType: payType ?? this.payType,
+      daysWorked: daysWorked ?? this.daysWorked,
+      notes: notes ?? this.notes,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );

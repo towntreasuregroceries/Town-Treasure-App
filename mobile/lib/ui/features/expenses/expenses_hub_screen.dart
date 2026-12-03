@@ -322,6 +322,7 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
   }
 
   Future<void> _openStaffModal({Staff? existing}) async {
+    var payType = existing?.payType ?? Staff.payTypeMonthly;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -346,122 +347,389 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
           final salaryCtrl = ctrls[2];
           final phoneCtrl = ctrls[3];
           final payDayCtrl = ctrls[4];
-          return Padding(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              20,
-              20,
-              math.max(
-                    MediaQuery.viewInsetsOf(ctx).bottom,
-                    math.max(
-                      MediaQuery.viewPaddingOf(ctx).bottom,
-                      MediaQuery.paddingOf(ctx).bottom,
-                    ),
-                  ) +
-                  24,
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    existing == null ? 'Add Staff' : 'Edit Staff',
-                    style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+          return StatefulBuilder(
+            builder: (ctx, setSheetState) {
+              final isDaily = payType == Staff.payTypeDaily;
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  20,
+                  20,
+                  math.max(
+                        MediaQuery.viewInsetsOf(ctx).bottom,
+                        math.max(
+                          MediaQuery.viewPaddingOf(ctx).bottom,
+                          MediaQuery.paddingOf(ctx).bottom,
+                        ),
+                      ) +
+                      24,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        existing == null ? 'Add Staff / Worker' : 'Edit Staff / Worker',
+                        style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                      const SizedBox(height: 12),
+                      SegmentedButton<String>(
+                        key: const Key('seg_staff_pay_type'),
+                        segments: const [
+                          ButtonSegment<String>(
+                            value: Staff.payTypeMonthly,
+                            icon: Icon(Icons.calendar_month_outlined, size: 16),
+                            label: Text('Monthly Salary'),
+                          ),
+                          ButtonSegment<String>(
+                            value: Staff.payTypeDaily,
+                            icon: Icon(Icons.today_outlined, size: 16),
+                            label: Text('Casual / Daily'),
+                          ),
+                        ],
+                        selected: {payType},
+                        onSelectionChanged: (s) {
+                          setSheetState(() => payType = s.first);
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: nameCtrl,
+                              decoration: InputDecoration(
+                                labelText: 'Full Name',
+                                hintText: isDaily
+                                    ? 'e.g. Peter Otieno'
+                                    : 'e.g. James Mwangi',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: roleCtrl,
+                              decoration: InputDecoration(
+                                labelText: 'Role / Position',
+                                hintText: isDaily
+                                    ? 'e.g. Casual Loader, Sorter'
+                                    : 'e.g. Store Logistics Manager',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: salaryCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              decoration: InputDecoration(
+                                labelText: isDaily
+                                    ? 'Daily Rate (KES / day)'
+                                    : 'Monthly Salary (KES)',
+                                hintText: isDaily ? 'e.g. 800' : 'e.g. 25000',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: phoneCtrl,
+                              keyboardType: TextInputType.phone,
+                              decoration: const InputDecoration(
+                                labelText: 'Phone',
+                                hintText: '0712345678',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (!isDaily) ...[
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: payDayCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Pay Day (1-31)',
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 18),
+                      FilledButton(
+                        key: const Key('btn_save_staff_submit'),
+                        onPressed: () async {
+                          final name = nameCtrl.text.trim();
+                          final salary =
+                              double.tryParse(salaryCtrl.text.trim()) ?? 0;
+                          if (name.isEmpty || salary <= 0) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  isDaily
+                                      ? 'Worker name and daily rate are required'
+                                      : 'Staff name and salary are required',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          await _vm.saveStaff(
+                            id: existing?.id,
+                            name: name,
+                            role: roleCtrl.text,
+                            salary: salary,
+                            phone: phoneCtrl.text,
+                            payDay: payDayCtrl.text.trim().isEmpty
+                                ? '5'
+                                : payDayCtrl.text.trim(),
+                            payType: payType,
+                          );
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                        },
+                        child: Text(isDaily ? 'Save Casual Worker' : 'Save Staff'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openDailyWageModal(Staff worker) async {
+    var daysWorked = 1.0;
+    var selectedDate = DateTime.now();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppTheme.surfaceCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => ScopedTextControllers(
+        initialTexts: [
+          worker.salary > 0 ? worker.salary.toStringAsFixed(0) : '',
+          '',
+        ],
+        builder: (ctx, ctrls) {
+          final amountCtrl = ctrls[0];
+          final notesCtrl = ctrls[1];
+          return StatefulBuilder(
+            builder: (ctx, setSheetState) {
+              final dateStr = DateFormat('yyyy-MM-dd').format(selectedDate);
+              final recentPayouts = _vm.getStaffPaymentsForMonth(worker.id);
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  18,
+                  20,
+                  math.max(
+                        MediaQuery.viewInsetsOf(ctx).bottom,
+                        math.max(
+                          MediaQuery.viewPaddingOf(ctx).bottom,
+                          MediaQuery.paddingOf(ctx).bottom,
+                        ),
+                      ) +
+                      22,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Pay Daily Wage — ${worker.name}',
+                        style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${worker.role.isEmpty ? 'Casual Worker' : worker.role} · Rate: KES ${ExpensesViewModel.formatMoney(worker.salary)} / day',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppTheme.slateMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'DAYS WORKED',
+                        style: TextStyle(
+                          fontSize: 11,
                           fontWeight: FontWeight.w700,
-                        ),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: nameCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Full Name',
-                            hintText: 'e.g. James Mwangi',
-                          ),
+                          color: AppTheme.slateMuted,
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: roleCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Role / Position',
-                            hintText: 'e.g. Driver, Loader',
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final opt in const [
+                            (label: '½ Day', days: 0.5),
+                            (label: '1 Day', days: 1.0),
+                            (label: '2 Days', days: 2.0),
+                            (label: '3 Days', days: 3.0),
+                          ])
+                            ChoiceChip(
+                              label: Text(opt.label),
+                              selected: (daysWorked - opt.days).abs() < 0.01,
+                              onSelected: (_) {
+                                setSheetState(() {
+                                  daysWorked = opt.days;
+                                  amountCtrl.text =
+                                      (worker.salary * opt.days).round().toString();
+                                });
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              key: const Key('field_daily_wage_amount'),
+                              controller: amountCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              decoration: const InputDecoration(
+                                labelText: 'Amount Paid (KES)',
+                              ),
+                            ),
                           ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 15,
+                                  horizontal: 10,
+                                ),
+                              ),
+                              onPressed: () async {
+                                final picked = await showDatePicker(
+                                  context: ctx,
+                                  initialDate: selectedDate,
+                                  firstDate: DateTime(2024, 1, 1),
+                                  lastDate: DateTime(2030, 12, 31),
+                                );
+                                if (picked != null) {
+                                  setSheetState(() => selectedDate = picked);
+                                }
+                              },
+                              icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                              label: Text(
+                                DateFormat('dd MMM yyyy').format(selectedDate),
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        key: const Key('field_daily_wage_notes'),
+                        controller: notesCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Work Note (Optional)',
+                          hintText: 'e.g. Produce sorting, loading & dispatch',
                         ),
                       ),
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        key: const Key('btn_confirm_daily_wage'),
+                        onPressed: () async {
+                          final amount =
+                              double.tryParse(amountCtrl.text.trim()) ?? 0;
+                          if (amount <= 0) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              const SnackBar(
+                                content: Text('Enter a valid wage amount'),
+                              ),
+                            );
+                            return;
+                          }
+                          await _vm.recordDailyWagePayment(
+                            staffId: worker.id,
+                            daysWorked: daysWorked,
+                            customAmount: amount,
+                            datePaid: dateStr,
+                            notes: notesCtrl.text,
+                          );
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                        },
+                        icon: const Icon(Icons.payments_outlined),
+                        label: const Text('Record Daily Payout'),
+                      ),
+                      if (recentPayouts.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        const Divider(height: 1),
+                        const SizedBox(height: 10),
+                        Text(
+                          'PAYOUTS THIS MONTH (${recentPayouts.length})',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.slateMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        for (final p in recentPayouts.take(8))
+                          ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(
+                              'KES ${ExpensesViewModel.formatMoney(p.amount)} · ${p.daysWorked == 0.5 ? 'Half day' : '${p.daysWorked % 1 == 0 ? p.daysWorked.toInt() : p.daysWorked} day${p.daysWorked == 1 ? '' : 's'}'}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                            subtitle: Text(
+                              [
+                                ExpensesViewModel.formatDate(p.datePaid),
+                                if (p.notes.trim().isNotEmpty) p.notes.trim(),
+                              ].join(' · '),
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                            trailing: TextButton(
+                              onPressed: () async {
+                                final ok = await _confirmDelete(
+                                  'Undo Daily Payout',
+                                  'Remove KES ${ExpensesViewModel.formatMoney(p.amount)} paid to ${worker.name} on ${ExpensesViewModel.formatDate(p.datePaid)}? Linked expense will also be removed.',
+                                );
+                                if (ok) {
+                                  await _vm.undoPaymentById(p.id);
+                                  if (ctx.mounted) setSheetState(() {});
+                                }
+                              },
+                              child: const Text(
+                                'Undo',
+                                style: TextStyle(color: AppTheme.danger),
+                              ),
+                            ),
+                          ),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: salaryCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: const InputDecoration(
-                            labelText: 'Monthly Salary (KES)',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: phoneCtrl,
-                          keyboardType: TextInputType.phone,
-                          decoration: const InputDecoration(
-                            labelText: 'Phone',
-                            hintText: '0712345678',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: payDayCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Pay Day (1-31)',
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  FilledButton(
-                    onPressed: () async {
-                      final name = nameCtrl.text.trim();
-                      final salary =
-                          double.tryParse(salaryCtrl.text.trim()) ?? 0;
-                      if (name.isEmpty || salary <= 0) {
-                        ScaffoldMessenger.of(ctx).showSnackBar(
-                          const SnackBar(
-                            content:
-                                Text('Staff name and salary are required'),
-                          ),
-                        );
-                        return;
-                      }
-                      await _vm.saveStaff(
-                        id: existing?.id,
-                        name: name,
-                        role: roleCtrl.text,
-                        salary: salary,
-                        phone: phoneCtrl.text,
-                        payDay: payDayCtrl.text.trim().isEmpty
-                            ? '5'
-                            : payDayCtrl.text.trim(),
-                      );
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                    },
-                    child: const Text('Save Staff'),
-                  ),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           );
         },
       ),
@@ -2212,6 +2480,8 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
 
   Widget _buildSalariesTab() {
     final payroll = _vm.getPayrollSummary();
+    final salariedList = _vm.monthlyStaff;
+    final casualList = _vm.dailyStaff;
     final staffList = _vm.activeStaff;
 
     return ListView(
@@ -2223,19 +2493,28 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
           children: [
             _MiniStatChip(
               label: 'Staff',
-              value: '${payroll.totalStaff}',
+              value: casualList.isEmpty
+                  ? '${payroll.totalStaff}'
+                  : '${payroll.monthlyStaffCount}M · ${payroll.dailyStaffCount}D',
               color: AppTheme.info,
             ),
             _MiniStatChip(
-              label: 'Payroll',
+              label: 'Monthly Payroll',
               value: 'KES ${ExpensesViewModel.formatMoney(payroll.monthlyPayroll)}',
               color: AppTheme.slateDark,
             ),
-            _MiniStatChip(
-              label: 'Paid',
-              value: '${payroll.paidCount}/${payroll.totalStaff}',
-              color: AppTheme.forestGreen,
-            ),
+            if (casualList.isNotEmpty || payroll.dailyPaidTotal > 0)
+              _MiniStatChip(
+                label: 'Casual Paid',
+                value: 'KES ${ExpensesViewModel.formatMoney(payroll.dailyPaidTotal)}',
+                color: AppTheme.forestGreen,
+              )
+            else
+              _MiniStatChip(
+                label: 'Paid',
+                value: '${payroll.paidCount}/${payroll.monthlyStaffCount}',
+                color: AppTheme.forestGreen,
+              ),
             _MiniStatChip(
               label: 'Outstanding',
               value: 'KES ${ExpensesViewModel.formatMoney(payroll.outstanding)}',
@@ -2251,137 +2530,318 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
             padding: EdgeInsets.symmetric(vertical: 40),
             child: Center(
               child: Text(
-                'No staff members yet. Add your first staff member to start tracking salaries.',
+                'No staff or casual workers yet. Tap + Add Staff to add monthly staff or daily casual labourers.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppTheme.slateMuted),
               ),
             ),
           )
-        else
-          for (final s in staffList) ...[
-            Builder(
-              builder: (context) {
-                final paid = _vm.isSalaryPaid(s.id);
-                final payment = _vm.getSalaryPayment(s.id);
-                final overdue = _vm.isSalaryOverdue(s);
-                final statusColor = paid
-                    ? AppTheme.forestGreen
-                    : (overdue ? AppTheme.danger : AppTheme.warning);
-                final statusBg = paid
-                    ? AppTheme.successSurface
-                    : (overdue
-                        ? AppTheme.dangerSurface
-                        : AppTheme.warningSurface);
-                final statusLabel = paid
-                    ? 'Paid (${ExpensesViewModel.formatDate(payment?.datePaid)})'
-                    : (overdue ? 'Overdue' : 'Due');
+        else ...[
+          if (salariedList.isNotEmpty) ...[
+            if (casualList.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 6),
+                child: Text(
+                  'MONTHLY SALARIED STAFF',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.5,
+                    color: AppTheme.slateMuted,
+                  ),
+                ),
+              ),
+            for (final s in salariedList) ...[
+              Builder(
+                builder: (context) {
+                  final paid = _vm.isSalaryPaid(s.id);
+                  final payment = _vm.getSalaryPayment(s.id);
+                  final overdue = _vm.isSalaryOverdue(s);
+                  final statusColor = paid
+                      ? AppTheme.forestGreen
+                      : (overdue ? AppTheme.danger : AppTheme.warning);
+                  final statusBg = paid
+                      ? AppTheme.successSurface
+                      : (overdue
+                          ? AppTheme.dangerSurface
+                          : AppTheme.warningSurface);
+                  final statusLabel = paid
+                      ? 'Paid (${ExpensesViewModel.formatDate(payment?.datePaid)})'
+                      : (overdue ? 'Overdue' : 'Due');
 
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    s.name,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 15,
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      s.name,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 15,
+                                      ),
                                     ),
-                                  ),
-                                  Text(
-                                    '${s.role.isEmpty ? 'Staff' : s.role} | Pay day ${s.payDay}th',
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      color: AppTheme.slateMuted,
+                                    Text(
+                                      '${s.role.isEmpty ? 'Staff' : s.role} | Pay day ${s.payDay}th',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        color: AppTheme.slateMuted,
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: statusBg,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                statusLabel,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: statusColor,
+                                  ],
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Text(
-                              'KES ${ExpensesViewModel.formatMoney(s.salary)}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 15,
-                                color: AppTheme.slateInk,
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: statusBg,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  statusLabel,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: statusColor,
+                                  ),
+                                ),
                               ),
-                            ),
-                            const Spacer(),
-                            if (paid)
-                              OutlinedButton(
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Text(
+                                'KES ${ExpensesViewModel.formatMoney(s.salary)}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                  color: AppTheme.slateInk,
+                                ),
+                              ),
+                              const Spacer(),
+                              if (paid)
+                                OutlinedButton(
+                                  onPressed: () async {
+                                    final ok = await _confirmDelete(
+                                      'Undo Salary Payment',
+                                      'Undo salary payment for ${s.name}? This will also remove the linked expense.',
+                                    );
+                                    if (ok) await _vm.undoSalaryPayment(s.id);
+                                  },
+                                  child: const Text('Undo'),
+                                )
+                              else
+                                FilledButton(
+                                  onPressed: () => _vm.markSalaryPaid(s.id),
+                                  child: Text(overdue ? 'Pay Now' : 'Pay'),
+                                ),
+                              IconButton(
+                                tooltip: 'Edit Staff',
+                                icon: const Icon(Icons.edit_outlined),
+                                onPressed: () => _openStaffModal(existing: s),
+                              ),
+                              IconButton(
+                                tooltip: 'Remove Staff',
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  color: AppTheme.danger,
+                                ),
                                 onPressed: () async {
                                   final ok = await _confirmDelete(
-                                    'Undo Salary Payment',
-                                    'Undo salary payment for ${s.name}? This will also remove the linked expense.',
+                                    'Remove Staff',
+                                    '${s.name} will be moved to the Recycle Bin.',
                                   );
-                                  if (ok) await _vm.undoSalaryPayment(s.id);
+                                  if (ok) await _vm.deleteStaff(s.id);
                                 },
-                                child: const Text('Undo'),
-                              )
-                            else
-                              FilledButton(
-                                onPressed: () => _vm.markSalaryPaid(s.id),
-                                child: Text(overdue ? 'Pay Now' : 'Pay'),
                               ),
-                            IconButton(
-                              tooltip: 'Edit Staff',
-                              icon: const Icon(Icons.edit_outlined),
-                              onPressed: () => _openStaffModal(existing: s),
-                            ),
-                            IconButton(
-                              tooltip: 'Remove Staff',
-                              icon: const Icon(
-                                Icons.delete_outline,
-                                color: AppTheme.danger,
-                              ),
-                              onPressed: () async {
-                                final ok = await _confirmDelete(
-                                  'Remove Staff',
-                                  '${s.name} will be moved to the Recycle Bin.',
-                                );
-                                if (ok) await _vm.deleteStaff(s.id);
-                              },
-                            ),
-                          ],
-                        ),
-                      ],
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                );
-              },
-            ),
+                  );
+                },
+              ),
+            ],
           ],
+          if (casualList.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            const Padding(
+              padding: EdgeInsets.only(bottom: 6),
+              child: Text(
+                'CASUAL / DAILY LABOURERS',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
+                  color: AppTheme.forestGreenDeep,
+                ),
+              ),
+            ),
+            for (final w in casualList) ...[
+              Builder(
+                builder: (context) {
+                  final monthPayouts = _vm.getStaffPaymentsForMonth(w.id);
+                  final monthTotal = _vm.getStaffPaidTotalForMonth(w.id);
+                  final daysTotal = _vm.getStaffDaysWorkedForMonth(w.id);
+                  final paidToday = _vm.isPaidToday(w.id);
+                  final daysFmt = daysTotal % 1 == 0
+                      ? '${daysTotal.toInt()}'
+                      : daysTotal.toStringAsFixed(1);
+
+                  return Card(
+                    key: Key('casual_worker_card_${w.id}'),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            w.name,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 15,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.infoSurface,
+                                            borderRadius: BorderRadius.circular(5),
+                                          ),
+                                          child: const Text(
+                                            'DAILY',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w800,
+                                              color: AppTheme.info,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${w.role.isEmpty ? 'Casual Labourer' : w.role} · KES ${ExpensesViewModel.formatMoney(w.salary)}/day',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        color: AppTheme.slateMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (paidToday)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.successSurface,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: const Text(
+                                    'Paid Today',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.forestGreen,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'KES ${ExpensesViewModel.formatMoney(monthTotal)}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 15,
+                                        color: AppTheme.forestGreenDeep,
+                                      ),
+                                    ),
+                                    Text(
+                                      monthPayouts.isEmpty
+                                          ? 'No payouts this month'
+                                          : '$daysFmt day${daysTotal == 1 ? '' : 's'} · ${monthPayouts.length} payout${monthPayouts.length == 1 ? '' : 's'}',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: AppTheme.slateMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              FilledButton.icon(
+                                key: Key('btn_pay_daily_${w.id}'),
+                                onPressed: () => _openDailyWageModal(w),
+                                icon: const Icon(Icons.payments_outlined, size: 16),
+                                label: const Text('Pay Day'),
+                              ),
+                              IconButton(
+                                tooltip: 'Edit Worker',
+                                icon: const Icon(Icons.edit_outlined),
+                                onPressed: () => _openStaffModal(existing: w),
+                              ),
+                              IconButton(
+                                tooltip: 'Remove Worker',
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  color: AppTheme.danger,
+                                ),
+                                onPressed: () async {
+                                  final ok = await _confirmDelete(
+                                    'Remove Worker',
+                                    '${w.name} will be moved to the Recycle Bin.',
+                                  );
+                                  if (ok) await _vm.deleteStaff(w.id);
+                                },
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        ],
       ],
     );
   }

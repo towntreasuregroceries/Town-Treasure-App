@@ -32,6 +32,48 @@ class RemoteInvoiceSnapshot {
   final int revision;
 }
 
+/// Result of comparing the signed-in owner's legacy Web App vault against the
+/// active mobile cloud vault, optionally performing a non-destructive merge.
+class LegacyWebSyncReport {
+  const LegacyWebSyncReport({
+    required this.legacyFound,
+    this.legacyRevision = 0,
+    this.missingInvoices = const [],
+    this.missingRestaurantsCount = 0,
+    this.missingExpensesCount = 0,
+    this.missingStaffCount = 0,
+    this.missingPriceListsCount = 0,
+    this.merged = false,
+    this.message = '',
+  });
+
+  final bool legacyFound;
+  final int legacyRevision;
+  final List<Invoice> missingInvoices;
+  final int missingRestaurantsCount;
+  final int missingExpensesCount;
+  final int missingStaffCount;
+  final int missingPriceListsCount;
+  final bool merged;
+  final String message;
+
+  int get totalMissingRecords =>
+      missingInvoices.length +
+      missingRestaurantsCount +
+      missingExpensesCount +
+      missingStaffCount +
+      missingPriceListsCount;
+
+  Map<String, int> get missingInvoicesByMonth {
+    final out = <String, int>{};
+    for (final inv in missingInvoices) {
+      final key = inv.date.length >= 7 ? inv.date.substring(0, 7) : 'Unknown';
+      out[key] = (out[key] ?? 0) + 1;
+    }
+    return out;
+  }
+}
+
 class _CachedRemoteVault {
   const _CachedRemoteVault({
     required this.userId,
@@ -1728,6 +1770,160 @@ class VaultRepository extends ChangeNotifier {
         collection,
         records.map((id, action) => MapEntry(id, action.toJson())),
       ),
+    );
+  }
+
+  static String _invoiceContentSignature(Invoice inv) {
+    final name = inv.restaurantName.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    return '${inv.date.trim()}|$name|${inv.totalSell.round()}';
+  }
+
+  /// Inspects the signed-in owner's legacy Web App encrypted vault and finds
+  /// any invoices, restaurants, expenses, staff, or price lists missing from
+  /// the active mobile vault (automatically skipping deleted records and
+  /// OCR-rescanned duplicates). When [applyMerge] is `true`, merges all missing
+  /// records non-destructively and syncs to cloud.
+  Future<LegacyWebSyncReport> inspectAndMergeLegacyWebVault({
+    bool applyMerge = false,
+    SupabaseGateway? legacyGateway,
+  }) async {
+    final user = await _supabase.getCurrentUser();
+    if (user == null) {
+      return const LegacyWebSyncReport(
+        legacyFound: false,
+        message: 'Sign in first to check for old Web App records.',
+      );
+    }
+
+    final key = await _storage.getE2eKey();
+    if (key == null) {
+      return const LegacyWebSyncReport(
+        legacyFound: false,
+        message: 'Encryption key is not unlocked. Sign in again first.',
+      );
+    }
+
+    final gateway = legacyGateway ?? SupabaseService();
+    final row = await gateway.readVaultRow(user.id);
+    if (row == null || row.data == null || row.data!.trim().isEmpty) {
+      return const LegacyWebSyncReport(
+        legacyFound: false,
+        message: 'No legacy Web App vault found for this account.',
+      );
+    }
+
+    final rawMap = await _crypto.decrypt(row.data!, key);
+    if (rawMap == null) {
+      return LegacyWebSyncReport(
+        legacyFound: true,
+        legacyRevision: row.revision,
+        message:
+            'Could not decrypt the old Web App backup with your current password (it may use an older password).',
+      );
+    }
+
+    final legacy = VaultData.fromJson(rawMap);
+
+    final activeInvIds = _invoices.map((i) => i.id).toSet();
+    final activeInvSigs = _invoices.map(_invoiceContentSignature).toSet();
+    final missingInvoices = <Invoice>[];
+    for (final inv in legacy.invoices) {
+      if (inv.id.isEmpty) continue;
+      if (activeInvIds.contains(inv.id)) continue;
+      if (isRecordDeleted(_recordActions, 'invoices', inv.id)) continue;
+      if (activeInvSigs.contains(_invoiceContentSignature(inv))) continue;
+      missingInvoices.add(inv);
+    }
+
+    final activeRestIds = _restaurants.map((r) => r.id).toSet();
+    final activeRestNames =
+        _restaurants.map((r) => r.name.trim().toLowerCase()).toSet();
+    final missingRestaurants = legacy.restaurants.where((r) {
+      if (r.id.isEmpty) return false;
+      if (activeRestIds.contains(r.id)) return false;
+      if (isRecordDeleted(_recordActions, 'restaurants', r.id)) return false;
+      if (activeRestNames.contains(r.name.trim().toLowerCase())) return false;
+      return true;
+    }).toList();
+
+    final activeExpIds = _expenses.map((e) => e.id).toSet();
+    final missingExpenses = legacy.expenses.where((e) {
+      if (e.id.isEmpty) return false;
+      if (activeExpIds.contains(e.id)) return false;
+      if (isRecordDeleted(_recordActions, 'expenses', e.id)) return false;
+      return true;
+    }).toList();
+
+    final activeStaffIds = _staff.map((s) => s.id).toSet();
+    final missingStaff = legacy.staff.where((s) {
+      if (s.id.isEmpty) return false;
+      if (activeStaffIds.contains(s.id)) return false;
+      if (isRecordDeleted(_recordActions, 'staff', s.id)) return false;
+      return true;
+    }).toList();
+
+    final activePlIds = _priceLists.map((p) => p.id).toSet();
+    final missingPriceLists = legacy.priceLists.where((p) {
+      if (p.id.isEmpty) return false;
+      if (activePlIds.contains(p.id)) return false;
+      if (isRecordDeleted(_recordActions, 'priceLists', p.id)) return false;
+      return true;
+    }).toList();
+
+    final totalMissing = missingInvoices.length +
+        missingRestaurants.length +
+        missingExpenses.length +
+        missingStaff.length +
+        missingPriceLists.length;
+
+    if (applyMerge && totalMissing > 0) {
+      if (missingInvoices.isNotEmpty) {
+        await setInvoices([..._invoices, ...missingInvoices], sync: false);
+      }
+      if (missingRestaurants.isNotEmpty) {
+        await setRestaurants(
+          [..._restaurants, ...missingRestaurants],
+          sync: false,
+        );
+      }
+      if (missingExpenses.isNotEmpty) {
+        await setExpenses([..._expenses, ...missingExpenses], sync: false);
+      }
+      if (missingStaff.isNotEmpty) {
+        await setStaff([..._staff, ...missingStaff], sync: false);
+      }
+      if (missingPriceLists.isNotEmpty) {
+        await setPriceLists(
+          [..._priceLists, ...missingPriceLists],
+          sync: false,
+        );
+      }
+      await syncNow();
+      return LegacyWebSyncReport(
+        legacyFound: true,
+        legacyRevision: row.revision,
+        missingInvoices: missingInvoices,
+        missingRestaurantsCount: missingRestaurants.length,
+        missingExpensesCount: missingExpenses.length,
+        missingStaffCount: missingStaff.length,
+        missingPriceListsCount: missingPriceLists.length,
+        merged: true,
+        message: 'Recovered and synced $totalMissing missing record${totalMissing == 1 ? '' : 's'} from the old Web App.',
+      );
+    }
+
+    return LegacyWebSyncReport(
+      legacyFound: true,
+      legacyRevision: row.revision,
+      missingInvoices: missingInvoices,
+      missingRestaurantsCount: missingRestaurants.length,
+      missingExpensesCount: missingExpenses.length,
+      missingStaffCount: missingStaff.length,
+      missingPriceListsCount: missingPriceLists.length,
+      merged: false,
+      message: totalMissing == 0
+          ? 'All caught up! Every record from the old Web App is already in your Android app.'
+          : 'Found $totalMissing missing record${totalMissing == 1 ? '' : 's'} from the old Web App ready to merge.',
     );
   }
 

@@ -542,6 +542,113 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  Future<void> _openLegacyWebMergeDialog() async {
+    final vault = context.read<VaultRepository>();
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        content: Row(
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(width: 16),
+            Expanded(child: Text('Checking old Web App backup...')),
+          ],
+        ),
+      ),
+    );
+
+    LegacyWebSyncReport report;
+    try {
+      report = await vault.inspectAndMergeLegacyWebVault(applyMerge: false);
+    } catch (e) {
+      report = LegacyWebSyncReport(
+        legacyFound: false,
+        message: 'Could not reach old Web App backup right now: $e',
+      );
+    }
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pop();
+
+    final byMonth = report.missingInvoicesByMonth;
+    final monthLines = byMonth.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Old Web App Sync Check'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                report.message,
+                style: const TextStyle(fontSize: 13.5, height: 1.4),
+              ),
+              if (report.totalMissingRecords > 0) ...[
+                const SizedBox(height: 12),
+                if (report.missingInvoices.isNotEmpty) ...[
+                  Text(
+                    'Missing Invoices (${report.missingInvoices.length}):',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  for (final entry in monthLines)
+                    Text(
+                      '• ${entry.key}: ${entry.value} invoice${entry.value == 1 ? '' : 's'}',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                ],
+                if (report.missingRestaurantsCount > 0)
+                  Text('• Restaurants: ${report.missingRestaurantsCount}'),
+                if (report.missingExpensesCount > 0)
+                  Text('• Expenses: ${report.missingExpensesCount}'),
+                if (report.missingStaffCount > 0)
+                  Text('• Staff: ${report.missingStaffCount}'),
+                if (report.missingPriceListsCount > 0)
+                  Text('• Price Lists: ${report.missingPriceListsCount}'),
+                const SizedBox(height: 10),
+                const Text(
+                  'Existing Android records and recently scanned duplicates will NOT be overwritten or duplicated.',
+                  style: TextStyle(fontSize: 12, color: AppTheme.slateMuted),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(report.totalMissingRecords > 0 ? 'Cancel' : 'Close'),
+          ),
+          if (report.totalMissingRecords > 0)
+            FilledButton.icon(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                final merged = await vault.inspectAndMergeLegacyWebVault(
+                  applyMerge: true,
+                );
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(merged.message),
+                    backgroundColor: AppTheme.forestGreen,
+                  ),
+                );
+              },
+              icon: const Icon(Icons.merge_type),
+              label: const Text('Merge Missing Data'),
+            ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _openUpdateChecker() async {
     final updateService = context.read<RemoteUpdateService>();
     await showModalBottomSheet<void>(
@@ -876,6 +983,7 @@ class _AppShellState extends State<AppShell> {
                       onOpenKraTaxCenter: _openKraTaxCenter,
                       onOpenRecycleBin: _openRecycleBin,
                       onCheckUpdates: _openUpdateChecker,
+                      onCheckLegacyWebSync: _openLegacyWebMergeDialog,
                       onOpenSignature: _openSignatureScanner,
                       onExportExcel: _dashboardVm.exportFullExcel,
                       onSignOut: _confirmAndSignOut,
@@ -948,6 +1056,7 @@ class _MoreHubScreen extends StatelessWidget {
     required this.onOpenKraTaxCenter,
     required this.onOpenRecycleBin,
     required this.onCheckUpdates,
+    required this.onCheckLegacyWebSync,
     required this.onOpenSignature,
     required this.onExportExcel,
     required this.onSignOut,
@@ -965,6 +1074,7 @@ class _MoreHubScreen extends StatelessWidget {
   final VoidCallback onOpenKraTaxCenter;
   final VoidCallback onOpenRecycleBin;
   final VoidCallback onCheckUpdates;
+  final VoidCallback onCheckLegacyWebSync;
   final VoidCallback onOpenSignature;
   final Future<void> Function() onExportExcel;
   final VoidCallback onSignOut;
@@ -1257,6 +1367,15 @@ class _MoreHubScreen extends StatelessWidget {
                       title: 'Check for Updates',
                       subtitle: 'Check for the latest Town Treasure update',
                       onTap: onCheckUpdates,
+                    ),
+                    const Divider(height: 1),
+                    _MoreTile(
+                      key: const Key('more_legacy_web_sync'),
+                      icon: Icons.cloud_sync_outlined,
+                      title: 'Check & Merge Old Web App Data',
+                      subtitle:
+                          'Recover any missing invoices from the old web app safely',
+                      onTap: onCheckLegacyWebSync,
                     ),
                     const Divider(height: 1),
                     _MoreTile(

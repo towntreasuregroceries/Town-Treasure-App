@@ -23,7 +23,8 @@ class FinanceHubSummary {
   final double totalLoanPrincipalRepaid;
 }
 
-/// Payroll KPI summary matching `updatePayrollSummary()` in `payroll.js`.
+/// Payroll KPI summary matching `updatePayrollSummary()` in `payroll.js`,
+/// extended with daily casual labourer payouts.
 class PayrollSummary {
   const PayrollSummary({
     required this.totalStaff,
@@ -31,6 +32,10 @@ class PayrollSummary {
     required this.paidCount,
     required this.paidAmount,
     required this.outstanding,
+    this.monthlyStaffCount = 0,
+    this.dailyStaffCount = 0,
+    this.dailyPaidTotal = 0,
+    this.dailyPaidCount = 0,
   });
 
   final int totalStaff;
@@ -38,6 +43,12 @@ class PayrollSummary {
   final int paidCount;
   final double paidAmount;
   final double outstanding;
+  final int monthlyStaffCount;
+  final int dailyStaffCount;
+  final double dailyPaidTotal;
+  final int dailyPaidCount;
+
+  double get totalDisbursed => paidAmount + dailyPaidTotal;
 }
 
 /// Boss's Account (Borrowings) KPI summary matching `renderBorrowingsTab()`.
@@ -235,27 +246,64 @@ class ExpensesViewModel extends ChangeNotifier {
     return _vault.syncNow();
   }
 
-  // --- Monthly Salaries / Staff ---
+  // --- Monthly Salaries & Daily Casual Workers / Staff ---
 
   List<Staff> get activeStaff =>
       _vault.staff.where((s) => s.status == 'active').toList();
 
+  List<Staff> get monthlyStaff =>
+      activeStaff.where((s) => s.isMonthly).toList();
+
+  List<Staff> get dailyStaff =>
+      activeStaff.where((s) => s.isDaily).toList();
+
   bool isSalaryPaid(String staffId, [String? month]) {
     final m = month ?? _selectedMonth;
     return _vault.salaryPayments.any(
-      (p) => p.staffId == staffId && p.month == m,
+      (p) => p.staffId == staffId && p.month == m && !p.isDaily,
     );
   }
 
   SalaryPayment? getSalaryPayment(String staffId, [String? month]) {
     final m = month ?? _selectedMonth;
     for (final p in _vault.salaryPayments) {
-      if (p.staffId == staffId && p.month == m) return p;
+      if (p.staffId == staffId && p.month == m && !p.isDaily) return p;
     }
     return null;
   }
 
+  List<SalaryPayment> getStaffPaymentsForMonth(String staffId, [String? month]) {
+    final m = month ?? _selectedMonth;
+    final list = _vault.salaryPayments
+        .where((p) => p.staffId == staffId && p.month == m)
+        .toList();
+    list.sort((a, b) {
+      final dc = b.datePaid.compareTo(a.datePaid);
+      if (dc != 0) return dc;
+      return (b.createdAt ?? '').compareTo(a.createdAt ?? '');
+    });
+    return list;
+  }
+
+  double getStaffPaidTotalForMonth(String staffId, [String? month]) {
+    return getStaffPaymentsForMonth(staffId, month)
+        .fold<double>(0, (s, p) => s + p.amount);
+  }
+
+  double getStaffDaysWorkedForMonth(String staffId, [String? month]) {
+    return getStaffPaymentsForMonth(staffId, month)
+        .fold<double>(0, (s, p) => s + (p.isDaily ? p.daysWorked : 1.0));
+  }
+
+  bool isPaidToday(String staffId, {DateTime? now}) {
+    final today = DateFormat('yyyy-MM-dd').format(now ?? DateTime.now());
+    return _vault.salaryPayments.any(
+      (p) => p.staffId == staffId && p.datePaid == today,
+    );
+  }
+
   bool isSalaryOverdue(Staff staff, [String? month, DateTime? clockNow]) {
+    if (staff.isDaily) return false;
     final m = month ?? _selectedMonth;
     if (isSalaryPaid(staff.id, m)) return false;
     final parts = m.split('-');
@@ -274,16 +322,32 @@ class ExpensesViewModel extends ChangeNotifier {
   PayrollSummary getPayrollSummary([String? month]) {
     final m = month ?? _selectedMonth;
     final staffList = activeStaff;
-    final totalPayroll =
-        staffList.fold<double>(0, (s, x) => s + x.salary);
-    final paidStaff = staffList.where((s) => isSalaryPaid(s.id, m)).toList();
-    final paidAmount = paidStaff.fold<double>(0, (s, x) => s + x.salary);
+    final salaried = staffList.where((s) => s.isMonthly).toList();
+    final casuals = staffList.where((s) => s.isDaily).toList();
+
+    final totalMonthlyPayroll =
+        salaried.fold<double>(0, (s, x) => s + x.salary);
+    final paidMonthlyStaff =
+        salaried.where((s) => isSalaryPaid(s.id, m)).toList();
+    final paidMonthlyAmount =
+        paidMonthlyStaff.fold<double>(0, (s, x) => s + x.salary);
+
+    final dailyPayments = _vault.salaryPayments
+        .where((p) => p.month == m && p.isDaily)
+        .toList();
+    final dailyPaidTotal =
+        dailyPayments.fold<double>(0, (s, p) => s + p.amount);
+
     return PayrollSummary(
       totalStaff: staffList.length,
-      monthlyPayroll: totalPayroll,
-      paidCount: paidStaff.length,
-      paidAmount: paidAmount,
-      outstanding: totalPayroll - paidAmount,
+      monthlyPayroll: totalMonthlyPayroll,
+      paidCount: paidMonthlyStaff.length,
+      paidAmount: paidMonthlyAmount,
+      outstanding: totalMonthlyPayroll - paidMonthlyAmount,
+      monthlyStaffCount: salaried.length,
+      dailyStaffCount: casuals.length,
+      dailyPaidTotal: dailyPaidTotal,
+      dailyPaidCount: dailyPayments.length,
     );
   }
 
@@ -294,8 +358,12 @@ class ExpensesViewModel extends ChangeNotifier {
     required double salary,
     required String phone,
     required String payDay,
+    String payType = Staff.payTypeMonthly,
   }) async {
     final nowIso = DateTime.now().toUtc().toIso8601String();
+    final normPayType = payType.trim().toLowerCase() == Staff.payTypeDaily
+        ? Staff.payTypeDaily
+        : Staff.payTypeMonthly;
     final list = List<Staff>.from(_vault.staff);
     final idx = id == null || id.isEmpty
         ? -1
@@ -308,6 +376,7 @@ class ExpensesViewModel extends ChangeNotifier {
         salary: salary,
         phone: phone.trim(),
         payDay: payDay.isEmpty ? '5' : payDay,
+        payType: normPayType,
         updatedAt: nowIso,
       );
     } else {
@@ -319,6 +388,7 @@ class ExpensesViewModel extends ChangeNotifier {
           salary: salary,
           phone: phone.trim(),
           payDay: payDay.isEmpty ? '5' : payDay,
+          payType: normPayType,
           status: 'active',
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -326,6 +396,102 @@ class ExpensesViewModel extends ChangeNotifier {
       );
     }
     await _vault.setStaff(list);
+  }
+
+  /// Records a daily casual labourer wage payout (supports 0.5, 1, 2+ days or custom KES)
+  /// and automatically creates the linked `salaries` expense so P&L and cash flow stay accurate.
+  Future<bool> recordDailyWagePayment({
+    required String staffId,
+    double daysWorked = 1.0,
+    double? customAmount,
+    String? datePaid,
+    String notes = '',
+    DateTime? now,
+  }) async {
+    final staff = _vault.staff.where((x) => x.id == staffId).firstOrNull;
+    if (staff == null) return false;
+    final effectiveDays = daysWorked <= 0 ? 1.0 : daysWorked;
+    final amount =
+        (customAmount != null && customAmount > 0)
+            ? customAmount
+            : (staff.salary * effectiveDays);
+    if (amount <= 0) return false;
+
+    final current = now ?? DateTime.now();
+    final effectiveDate = (datePaid != null && datePaid.trim().length >= 10)
+        ? datePaid.trim().substring(0, 10)
+        : DateFormat('yyyy-MM-dd').format(current);
+    final paymentMonth = effectiveDate.substring(0, 7);
+    final createdAt = current.toUtc().toIso8601String();
+
+    final payment = SalaryPayment(
+      id: AppHelpers.genId(),
+      staffId: staff.id,
+      staffName: staff.name,
+      month: paymentMonth,
+      amount: amount,
+      datePaid: effectiveDate,
+      payType: Staff.payTypeDaily,
+      daysWorked: effectiveDays,
+      notes: notes.trim(),
+      createdAt: createdAt,
+      updatedAt: createdAt,
+    );
+    await _vault.setSalaryPayments(
+      [..._vault.salaryPayments, payment],
+      sync: false,
+    );
+
+    final daysText = effectiveDays == 1.0
+        ? '1 day'
+        : (effectiveDays == 0.5
+            ? 'Half day'
+            : '${effectiveDays % 1 == 0 ? effectiveDays.toInt() : effectiveDays} days');
+    final noteSuffix = notes.trim().isNotEmpty ? ' · ${notes.trim()}' : '';
+    final linkedExpense = Expense(
+      id: AppHelpers.genId(),
+      type: 'expense',
+      date: effectiveDate,
+      desc: 'Casual Wage — ${staff.name} ($daysText)$noteSuffix',
+      category: 'salaries',
+      amount: amount,
+      createdAt: createdAt,
+      updatedAt: createdAt,
+    );
+    await _vault.setExpenses([..._vault.expenses, linkedExpense]);
+    return true;
+  }
+
+  /// Removes a specific daily or monthly salary payment and its matching linked expense.
+  Future<bool> undoPaymentById(String paymentId) async {
+    final payment =
+        _vault.salaryPayments.where((p) => p.id == paymentId).firstOrNull;
+    if (payment == null) return false;
+
+    await _vault.markRecordDeleted('salaryPayments', payment.id, sync: false);
+    await _vault.setSalaryPayments(
+      _vault.salaryPayments.where((p) => p.id != payment.id).toList(),
+      sync: false,
+    );
+
+    Expense? linkedMatch;
+    for (final e in _vault.expenses) {
+      if (e.category == 'salaries' &&
+          e.desc.contains(payment.staffName) &&
+          e.date == payment.datePaid &&
+          e.amount == payment.amount) {
+        linkedMatch = e;
+        break;
+      }
+    }
+    if (linkedMatch != null) {
+      await _vault.markRecordDeleted('expenses', linkedMatch.id, sync: false);
+      await _vault.setExpenses(
+        _vault.expenses.where((e) => e.id != linkedMatch!.id).toList(),
+        sync: false,
+      );
+    }
+    return _vault.syncNow();
   }
 
   Future<bool> deleteStaff(String id) async {

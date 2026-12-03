@@ -14,18 +14,17 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u5';
+  static const String updateId = '1.2.19-u6';
 
-  static const String versionLabel = 'v1.2.19 · Update #5';
+  static const String versionLabel = 'v1.2.19 · Update #6';
   static const String releaseDate = '3 Dec 2026';
-  static const String headline = 'Custom Company Oval Stamp on PDF Form Filler & KRA Upgrades';
+  static const String headline = 'Daily Casual Labourers & Old Web App Recovery';
 
   static const List<String> highlights = [
-    'UPGRADED: Fill, Sign & Stamp PDF now stamps your official Town Treasure curved oval rubber stamp (with red date, editable OFFICIAL/VERIFIED caption & true wet-ink blend) plus PIN Certificate quick-fill chips!',
-    'Fixed live KRA PIN verification on Edit/Add Restaurant so client PINs verify cleanly against KRA.',
-    'Clear "App Updated — What\'s New" confirmation showing installed version & improvements.',
-    'Password-protected KRA Setup with visible lock badge so tax settings cannot be changed by mistake.',
-    'Full KRA Non-VAT (Tax Code D) compliance, Company PIN (P...) guard & crimson Credit Note badges + Official Credit Note PDF.',
+    'NEW: Casual / Daily Labourers in Staff & Payroll — add daily-rate workers alongside monthly staff, pay ½, 1, 2, or 3 days in 1 tap, track daily payout history, and auto-log into Expenses & P&L.',
+    'NEW: "Check & Merge Old Web App Data" under More & Tools — safely recovers any missing invoices from the old Web App without duplicating OCR-scanned invoices.',
+    'Fill, Sign & Stamp PDF with Town Treasure\'s custom curved oval rubber stamp, red date & quick-fill chips.',
+    'Live KRA PIN verification fix, Non-VAT (Tax Code D), Company PIN guard & password-locked KRA Setup.',
   ];
 
   static Future<bool> hasUnseenUpdate(LocalStorageService storage) async {
