@@ -3,6 +3,19 @@ const PROD_API_BASE = 'https://etims-api.kra.go.ke/etims-api';
 const DEFAULT_ALLOWED_ORIGIN = 'https://towntreasuregroceries.github.io';
 const MAX_OSCU_BODY_BYTES = 2 * 1024 * 1024;
 
+function normalizeQtyUnitCd(raw) {
+  const code = String(raw || '').trim().toUpperCase();
+  if (!code) return 'U';
+  if (code === 'KGM') return 'KG';
+  if (code === 'CT') return 'BX';
+  return code;
+}
+
+function clampStr(val, maxLen) {
+  if (val == null) return val;
+  return String(val).trim().slice(0, maxLen);
+}
+
 function resolveAllowedOrigin(request, env = null) {
   const origin = request?.headers?.get('Origin')?.trim() || '';
   if (!origin) return DEFAULT_ALLOWED_ORIGIN;
@@ -186,12 +199,14 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
   if (auth.error) return auth.error;
 
   const cmcKey = (env.KRA_CMC_KEY || '').trim();
-  if (!cmcKey && (path === '/oscu/sales' || path === '/oscu/credit-note' || path === '/oscu/init' || path === '/oscu/items/sync')) {
+  // Note: `/oscu/init` (selectInitOsdcInfo) does NOT require an existing cmcKey;
+  // it is the one-time KRA handshake that returns the cmcKey for a new device.
+  if (!cmcKey && (path === '/oscu/sales' || path === '/oscu/credit-note' || path === '/oscu/items/sync')) {
     return jsonResponse(
       503,
       {
         error:
-          'KRA OSCU key (KRA_CMC_KEY) is not added to this server yet. Enter Receipt No. & Receipt Signature manually or add your KRA GavaConnect CMC key.',
+          'KRA OSCU key (KRA_CMC_KEY) is not added to this server yet. Initialize your OSCU device first or add your KRA GavaConnect CMC key.',
       },
       request,
     );
@@ -214,7 +229,10 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
     const base = sandbox ? SANDBOX_API_BASE : PROD_API_BASE;
     const kraRes = await fetchImpl(`${base}/selectInitOsdcInfo`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', tin, bhfId, cmcKey },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cmcKey ? { tin, bhfId, cmcKey } : {}),
+      },
       body: JSON.stringify({ tin, bhfId, dvcSrlNo }),
     });
     const kraJson = await kraRes.json();
@@ -262,11 +280,13 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
           itemClsCd,
           itemTyCd: '2',
           itemNm,
+          itemStdNm: itemNm,
           orgnNatCd: 'KE',
           pkgUnitCd: 'NT',
-          qtyUnitCd: 'KGM',
+          qtyUnitCd: 'KG',
           taxTyCd,
           dftPrc: 0,
+          isrcAplcbYn: 'N',
           useYn: 'Y',
           regrId: 'TownTreasureApp',
           regrNm: 'Town Treasure',
@@ -320,13 +340,36 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
       invcNo = await allocateSequentialInvcNo(env, tin, bhfId);
     }
 
+    const normalizedItems = reqPayload.itemList.map((it) => ({
+      ...it,
+      qtyUnitCd: normalizeQtyUnitCd(it?.qtyUnitCd),
+    }));
+
+    const existingReceipt = reqPayload.receipt && typeof reqPayload.receipt === 'object' ? reqPayload.receipt : {};
+    const sanitizedReceipt = {
+      custTin: existingReceipt.custTin ?? reqPayload.custTin ?? null,
+      custMblNo: existingReceipt.custMblNo ?? null,
+      rcptPbctDt: existingReceipt.rcptPbctDt || reqPayload.cfmDt,
+      trdeNm: clampStr(existingReceipt.trdeNm || 'Town Treasure', 20),
+      adrs: clampStr(existingReceipt.adrs || 'City Park Rd', 200),
+      topMsg: clampStr(existingReceipt.topMsg || 'Town Treasure', 20),
+      btmMsg: clampStr(existingReceipt.btmMsg || (isCreditNote ? 'Credit Note' : 'Thank you'), 20),
+      prchrAcptcYn: existingReceipt.prchrAcptcYn || 'N',
+    };
+
     const finalPayload = {
       ...reqPayload,
       tin,
       bhfId,
       invcNo,
       rcptTyCd: isCreditNote ? 'R' : (reqPayload.rcptTyCd || 'S'),
+      salesSttsCd: isCreditNote ? '02' : (reqPayload.salesSttsCd || '02'),
       orgInvcNo: isCreditNote ? Number(body?.originalInvcNo || reqPayload.orgInvcNo || 0) : 0,
+      rfdRsnCd: isCreditNote ? (reqPayload.rfdRsnCd || '01') : (reqPayload.rfdRsnCd ?? null),
+      rfdDt: isCreditNote ? (reqPayload.rfdDt || reqPayload.cfmDt) : (reqPayload.rfdDt ?? null),
+      taxRtE: Number(reqPayload.taxblAmtE || 0) > 0 ? (reqPayload.taxRtE ?? 0) : 0,
+      receipt: sanitizedReceipt,
+      itemList: normalizedItems,
     };
 
     if (isCreditNote && (!Number.isInteger(finalPayload.orgInvcNo) || finalPayload.orgInvcNo <= 0)) {
@@ -359,7 +402,7 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
 
     const data = kraJson.data || {};
     const cuSerial = (body?.cuSerial || tin).toString().trim();
-    const rcptNo = data.rcptNo ?? invcNo;
+    const rcptNo = data.curRcptNo ?? data.rcptNo ?? invcNo;
     const rcptSign = String(data.rcptSign || '');
     const host = sandbox ? 'https://etims-sbx.kra.go.ke' : 'https://etims.kra.go.ke';
     const qrCodeUrl = rcptSign
