@@ -234,7 +234,62 @@ class _InvoicesListScreenState extends State<InvoicesListScreen> {
     );
   }
 
+  Future<void> _showFiscalizedLockDialog(
+    Invoice inv, {
+    required String actionLabel,
+    required String reason,
+  }) async {
+    final openInv = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.verified_user_outlined, color: AppTheme.forestGreen, size: 30),
+        title: Text('KRA eTIMS Locked — Cannot $actionLabel'),
+        content: Text(
+          'Invoice ${inv.number} has already been fiscalized with KRA eTIMS '
+          '(CU: ${inv.cuInvoiceNumber ?? 'Recorded'}). $reason',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Close'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Open Invoice'),
+          ),
+        ],
+      ),
+    );
+    if (openInv == true && mounted) {
+      await _openDetail(inv);
+    }
+  }
+
+  Future<void> _handleEditInvoice(Invoice inv) async {
+    if (inv.isFiscalized) {
+      await _showFiscalizedLockDialog(
+        inv,
+        actionLabel: 'Edit',
+        reason:
+            'KRA rules forbid changing a fiscalized invoice after submission. '
+            'Open the invoice to issue an official KRA Credit Note instead, then raise a corrected invoice.',
+      );
+      return;
+    }
+    await _openEditor(initialInvoice: inv);
+  }
+
   Future<void> _confirmDeleteInvoice(Invoice inv) async {
+    if (inv.isFiscalized && !inv.hasCreditNote) {
+      await _showFiscalizedLockDialog(
+        inv,
+        actionLabel: 'Delete',
+        reason:
+            'You cannot delete a KRA-reported invoice until an official KRA Credit Note '
+            'has been issued to reverse it first.',
+      );
+      return;
+    }
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -764,7 +819,7 @@ class _InvoicesListScreenState extends State<InvoicesListScreen> {
                                   ? () => _enterSelectionMode(inv.id)
                                   : null,
                               onView: () => _openDetail(inv),
-                              onEdit: () => _openEditor(initialInvoice: inv),
+                              onEdit: () => _handleEditInvoice(inv),
                               onDelete: () => _confirmDeleteInvoice(inv),
                             ),
                           );

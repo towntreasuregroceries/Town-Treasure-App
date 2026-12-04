@@ -73,6 +73,23 @@ CREATE TABLE IF NOT EXISTS oscu_items (
   PRIMARY KEY (tin, item_cd)
 );
 
+CREATE TABLE IF NOT EXISTS oscu_submissions (
+  env_key TEXT NOT NULL,
+  tin TEXT NOT NULL,
+  bhf_id TEXT NOT NULL,
+  trd_invc_no TEXT NOT NULL,
+  rcpt_ty_cd TEXT NOT NULL,
+  invc_no INTEGER NOT NULL,
+  cu_invoice_number TEXT NOT NULL,
+  rcpt_sign TEXT NOT NULL,
+  intr_data TEXT NOT NULL DEFAULT '',
+  sdc_date_time TEXT NOT NULL DEFAULT '',
+  qr_code_url TEXT NOT NULL DEFAULT '',
+  response_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (env_key, tin, bhf_id, trd_invc_no, rcpt_ty_cd)
+);
+
 CREATE TABLE IF NOT EXISTS clerk_rate_limits (
   invite_id TEXT NOT NULL,
   hour_bucket TEXT NOT NULL,

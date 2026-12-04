@@ -221,6 +221,8 @@ class KraMonthlyVat3Summary {
     required this.netVatPayable,
     required this.filingDeadline,
     required this.invoicesMissingClientPin,
+    this.creditNoteCount = 0,
+    this.creditNoteTotal = 0.0,
   });
 
   final String month;
@@ -234,6 +236,8 @@ class KraMonthlyVat3Summary {
   final double netVatPayable;
   final DateTime filingDeadline;
   final List<Invoice> invoicesMissingClientPin;
+  final int creditNoteCount;
+  final double creditNoteTotal;
 }
 
 /// Broad KRA UNSPSC category mapping so daily fresh produce items never need manual
@@ -305,6 +309,16 @@ class KraTaxCalculator {
     KraOscuCategory(itemCd: 'TTG-TAX-16', itemClsCd: '5015150000', label: 'Taxable Groceries & Oils'),
     KraOscuCategory(itemCd: 'TTG-FEE-01', itemClsCd: '7810220000', label: 'Delivery & Handling'),
   ];
+
+  /// Official KRA eTIMS OSCU Credit Note / Refund Reason Codes (`rfdRsnCd`).
+  static const Map<String, String> creditNoteReasonCodes = {
+    '01': '01 · Missing Quantity',
+    '02': '02 · Wrong Price / Missing Data',
+    '03': '03 · Damaged Goods',
+    '04': '04 · Wasted / Spoiled Produce',
+    '05': '05 · Raw Material Shortage',
+    '06': '06 · Customer Refund / Cancellation',
+  };
 
   static double _round2(double value) => (value * 100).roundToDouble() / 100;
 
@@ -431,6 +445,12 @@ class KraTaxCalculator {
     var hasTaxable = false;
 
     for (final item in invoice.items) {
+      // Non-VAT taxpayers (Tax Code D) NEVER charge or back-out 16% VAT even if
+      // a legacy line item still carries `taxRate: 'standard16'`.
+      if (!profile.vatRegistered) {
+        exempt += _round2(item.total);
+        continue;
+      }
       final line = computeLineBreakdown(
         item,
         vatMode: vatMode,
@@ -449,6 +469,12 @@ class KraTaxCalculator {
     }
 
     final extraFees = _round2(invoice.deliveryCost + invoice.otherCost);
+    if (invoice.items.isEmpty && invoice.totalSell > 0) {
+      final fallbackBase = _round2(invoice.totalSell - extraFees);
+      if (fallbackBase > 0) {
+        exempt += fallbackBase;
+      }
+    }
     exempt += extraFees;
 
     final subtotalNet = _round2(exempt + zeroRated + taxableNet);
@@ -509,11 +535,39 @@ class KraTaxCalculator {
     var taxableNet = 0.0;
     var outputVat = 0.0;
     var vatInvCount = 0;
+    var activeInvoiceCount = 0;
+    var creditNoteCount = 0;
+    var creditNoteTotal = 0.0;
     final missingPins = <Invoice>[];
     final seenMissingClientKeys = <String>{};
     final appliedMonthlyIds = <String>{};
+    final countedCreditNoteMonthlyIds = <String>{};
 
     for (final inv in monthInvoices) {
+      // Exclude individually reversed (Credit-Noted) invoices from active sales/VAT totals.
+      if (inv.hasCreditNote) {
+        creditNoteCount++;
+        creditNoteTotal += computeInvoiceTaxSummary(inv, profile: profile).grandTotalWithVat;
+        continue;
+      }
+
+      final hasDailyExplicitTax = inv.isFiscalized ||
+          (profile.vatRegistered &&
+              inv.items.any((it) => KraTaxRate.fromCode(it.taxRate) == KraTaxRate.standard16));
+      final monthlyRec = monthlyByInvoiceId[inv.id];
+
+      // If this hotel's consolidated monthly/weekly eTIMS was reversed by a Credit Note,
+      // exclude those invoices from active monthly sales/VAT totals and track the reversal once.
+      if (!hasDailyExplicitTax && monthlyRec != null && monthlyRec.hasCreditNote) {
+        if (countedCreditNoteMonthlyIds.add(monthlyRec.id)) {
+          creditNoteCount++;
+          creditNoteTotal += monthlyRec.totalAmount;
+        }
+        continue;
+      }
+
+      activeInvoiceCount++;
+
       final rest = Restaurant.resolveInvoiceRestaurant(inv, restaurants).restaurant;
       final pin = Restaurant.normalizeKraPin(rest?.kraPin);
       if (pin.isEmpty || !Restaurant.isValidKraPin(pin)) {
@@ -525,19 +579,19 @@ class KraTaxCalculator {
         }
       }
 
-      final hasDailyExplicitTax = inv.isFiscalized ||
-          inv.items.any((it) => KraTaxRate.fromCode(it.taxRate) == KraTaxRate.standard16);
-      final monthlyRec = monthlyByInvoiceId[inv.id];
-
       // If this hotel is covered by a consolidated monthly eTIMS record and the invoice itself
       // wasn't individually fiscalized as daily eTIMS, aggregate the monthly record once instead.
       if (!hasDailyExplicitTax && monthlyRec != null) {
         if (appliedMonthlyIds.add(monthlyRec.id)) {
-          exempt += monthlyRec.exemptAmount;
-          taxableNet += monthlyRec.taxableNetAmount;
-          outputVat += monthlyRec.outputVatAmount;
-          if (monthlyRec.outputVatAmount > 0) {
-            vatInvCount++;
+          if (!profile.vatRegistered) {
+            exempt += monthlyRec.totalAmount;
+          } else {
+            exempt += monthlyRec.exemptAmount;
+            taxableNet += monthlyRec.taxableNetAmount;
+            outputVat += monthlyRec.outputVatAmount;
+            if (monthlyRec.outputVatAmount > 0) {
+              vatInvCount++;
+            }
           }
         }
         continue;
@@ -565,7 +619,7 @@ class KraTaxCalculator {
 
     return KraMonthlyVat3Summary(
       month: monthYm,
-      invoiceCount: monthInvoices.length,
+      invoiceCount: activeInvoiceCount,
       vatInvoiceCount: vatInvCount,
       exemptSalesTotal: _round2(exempt),
       zeroRatedSalesTotal: _round2(zeroRated),
@@ -575,6 +629,8 @@ class KraTaxCalculator {
       netVatPayable: _round2(cleanOutput - cleanInput),
       filingDeadline: filingDeadlineForMonth(monthYm),
       invoicesMissingClientPin: missingPins,
+      creditNoteCount: creditNoteCount,
+      creditNoteTotal: _round2(creditNoteTotal),
     );
   }
 
@@ -730,6 +786,7 @@ class KraTaxCalculator {
     int sequentialInvcNo = 0,
     bool isCreditNote = false,
     int originalInvcNo = 0,
+    String refundReasonCode = '01',
   }) {
     final eatNow = (timestamp ?? DateTime.now()).toUtc().add(const Duration(hours: 3));
     String fmtDate(DateTime d) =>
@@ -742,7 +799,6 @@ class KraTaxCalculator {
     );
     final fallbackRate =
         profile.vatRegistered ? profile.defaultTaxRate : KraTaxRate.exempt;
-    final summary = computeInvoiceTaxSummary(invoice, profile: profile);
     final todayStr = fmtDate(eatNow);
     final cleanDate = invoice.date.replaceAll('-', '');
     var salesDt = cleanDate.length == 8 ? cleanDate : todayStr;
@@ -752,40 +808,72 @@ class KraTaxCalculator {
     }
     final buyerPin = Restaurant.normalizeKraPin(buyer?.kraPin);
     final isNonVat = !profile.vatRegistered;
+    final cleanRefundReason = creditNoteReasonCodes.containsKey(refundReasonCode.trim())
+        ? refundReasonCode.trim()
+        : '01';
 
     final itemList = <Map<String, dynamic>>[];
     for (var i = 0; i < invoice.items.length; i++) {
       final item = invoice.items[i];
+      if (item.total <= 0) continue;
+      final safeQty = item.qty > 0 ? item.qty : 1.0;
+      final unitCode = mapUnitCode(item.unit);
+
+      if (isNonVat) {
+        final lineTotal = _round2(item.total);
+        final unitPrc = item.sellPrice > 0
+            ? _round2(item.sellPrice)
+            : _round2(lineTotal / safeQty);
+        final cat = mapProduceCategory(item.desc, KraTaxRate.exempt);
+        itemList.add({
+          'itemSeq': itemList.length + 1,
+          'itemCd': cat.itemCd,
+          'itemClsCd': cat.itemClsCd,
+          'itemNm': item.desc.trim().isEmpty ? 'Fresh Produce' : item.desc.trim(),
+          'bcd': null,
+          'pkgUnitCd': 'NT',
+          'pkg': safeQty,
+          'qtyUnitCd': unitCode,
+          'qty': safeQty,
+          'prc': unitPrc,
+          'splyAmt': lineTotal,
+          'dcRt': 0,
+          'dcAmt': 0,
+          'taxTyCd': 'D',
+          'taxblAmt': lineTotal,
+          'taxAmt': 0.0,
+          'totAmt': lineTotal,
+        });
+        continue;
+      }
+
       final lineTax = computeLineBreakdown(
         item,
         vatMode: vatMode,
         defaultRate: fallbackRate,
       );
-      final code = oscuTaxCode(lineTax.rate, vatRegistered: profile.vatRegistered);
-      final cat = mapProduceCategory(
-        item.desc,
-        isNonVat ? KraTaxRate.exempt : lineTax.rate,
-      );
-      final unitCode = mapUnitCode(item.unit);
-      final safeQty = item.qty > 0 ? item.qty : 1.0;
+      final code = oscuTaxCode(lineTax.rate, vatRegistered: true);
+      final cat = mapProduceCategory(item.desc, lineTax.rate);
       itemList.add({
         'itemSeq': itemList.length + 1,
         'itemCd': cat.itemCd,
         'itemClsCd': cat.itemClsCd,
-        'itemNm': item.desc,
+        'itemNm': item.desc.trim().isEmpty ? 'Fresh Produce' : item.desc.trim(),
         'bcd': null,
         'pkgUnitCd': 'NT',
         'pkg': safeQty,
         'qtyUnitCd': unitCode,
         'qty': safeQty,
-        'prc': item.sellPrice,
+        'prc': item.sellPrice > 0
+            ? _round2(item.sellPrice)
+            : _round2(lineTax.grossAmount / safeQty),
         'splyAmt': lineTax.netAmount,
         'dcRt': 0,
         'dcAmt': 0,
         'taxTyCd': code,
         'taxblAmt': lineTax.netAmount,
-        'taxAmt': isNonVat ? 0.0 : lineTax.vatAmount,
-        'totAmt': isNonVat ? lineTax.netAmount : lineTax.grossAmount,
+        'taxAmt': lineTax.vatAmount,
+        'totAmt': lineTax.grossAmount,
       });
     }
 
@@ -809,13 +897,74 @@ class KraTaxCalculator {
         'dcAmt': 0,
         'taxTyCd': isNonVat ? 'D' : 'A',
         'taxblAmt': cleanFee,
-        'taxAmt': 0,
+        'taxAmt': 0.0,
         'totAmt': cleanFee,
       });
     }
 
     addFeeLine('Delivery Charge', invoice.deliveryCost);
     addFeeLine('Other Charge', invoice.otherCost);
+
+    // Fallback produce line for OCR / summary-only invoices that carry a total
+    // but no itemized lines, so KRA never receives an invalid empty itemList.
+    if (itemList.isEmpty && invoice.totalSell > 0) {
+      final cleanTotal = _round2(invoice.totalSell);
+      final defaultCat = coreOscuCategories[0]; // TTG-VEG-01
+      itemList.add({
+        'itemSeq': 1,
+        'itemCd': defaultCat.itemCd,
+        'itemClsCd': defaultCat.itemClsCd,
+        'itemNm': 'Fresh Produce Delivery (${invoice.number})',
+        'bcd': null,
+        'pkgUnitCd': 'NT',
+        'pkg': 1,
+        'qtyUnitCd': 'U',
+        'qty': 1,
+        'prc': cleanTotal,
+        'splyAmt': cleanTotal,
+        'dcRt': 0,
+        'dcAmt': 0,
+        'taxTyCd': isNonVat ? 'D' : 'A',
+        'taxblAmt': cleanTotal,
+        'taxAmt': 0.0,
+        'totAmt': cleanTotal,
+      });
+    }
+
+    // Reconcile header totals directly from itemList so KRA header totals and
+    // line sums ALWAYS agree to the exact cent.
+    var sumA = 0.0;
+    var sumB = 0.0;
+    var sumC = 0.0;
+    var sumD = 0.0;
+    var vatB = 0.0;
+    var grandTotal = 0.0;
+    for (final it in itemList) {
+      final code = it['taxTyCd'] as String;
+      final taxbl = (it['taxblAmt'] as num).toDouble();
+      final tax = (it['taxAmt'] as num).toDouble();
+      final tot = (it['totAmt'] as num).toDouble();
+      grandTotal += tot;
+      switch (code) {
+        case 'A':
+          sumA += taxbl;
+        case 'B':
+          sumB += taxbl;
+          vatB += tax;
+        case 'C':
+          sumC += taxbl;
+        case 'D':
+          sumD += taxbl;
+      }
+    }
+
+    final cleanA = _round2(sumA);
+    final cleanB = _round2(sumB);
+    final cleanC = _round2(sumC);
+    final cleanD = _round2(sumD);
+    final cleanVatB = _round2(vatB);
+    final cleanTotTaxbl = _round2(cleanA + cleanB + cleanC + cleanD);
+    final cleanTotAmt = _round2(grandTotal);
 
     return {
       'tin': profile.normalizedSellerPin,
@@ -833,13 +982,13 @@ class KraTaxCalculator {
       'salesSttsCd': '02',
       'cfmDt': fmtDateTime(eatNow),
       'salesDt': salesDt,
-      if (isCreditNote) 'rfdRsnCd': '01',
+      if (isCreditNote) 'rfdRsnCd': cleanRefundReason,
       if (isCreditNote) 'rfdDt': fmtDateTime(eatNow),
       'totItemCnt': itemList.length,
-      'taxblAmtA': isNonVat ? 0 : summary.exemptTotal,
-      'taxblAmtB': isNonVat ? 0 : summary.taxableNetTotal,
-      'taxblAmtC': isNonVat ? 0 : summary.zeroRatedTotal,
-      'taxblAmtD': isNonVat ? summary.subtotalNet : 0,
+      'taxblAmtA': isNonVat ? 0 : cleanA,
+      'taxblAmtB': isNonVat ? 0 : cleanB,
+      'taxblAmtC': isNonVat ? 0 : cleanC,
+      'taxblAmtD': isNonVat ? cleanD : 0,
       'taxblAmtE': 0,
       'taxRtA': 0,
       'taxRtB': 16,
@@ -847,14 +996,14 @@ class KraTaxCalculator {
       'taxRtD': 0,
       'taxRtE': 0,
       'taxAmtA': 0,
-      'taxAmtB': isNonVat ? 0 : summary.outputVatTotal,
+      'taxAmtB': isNonVat ? 0 : cleanVatB,
       'taxAmtC': 0,
       'taxAmtD': 0,
       'taxAmtE': 0,
       'totDcAmt': 0,
-      'totTaxblAmt': summary.subtotalNet,
-      'totTaxAmt': isNonVat ? 0 : summary.outputVatTotal,
-      'totAmt': isNonVat ? summary.subtotalNet : summary.grandTotalWithVat,
+      'totTaxblAmt': cleanTotTaxbl,
+      'totTaxAmt': isNonVat ? 0 : cleanVatB,
+      'totAmt': cleanTotAmt,
       'prchrAcptcYn': 'N',
       'regrId': 'TownTreasureApp',
       'regrNm': 'Town Treasure',

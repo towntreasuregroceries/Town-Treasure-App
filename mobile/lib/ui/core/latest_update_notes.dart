@@ -14,18 +14,18 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u7';
+  static const String updateId = '1.2.19-u8';
 
-  static const String versionLabel = 'v1.2.19 · Update #7';
+  static const String versionLabel = 'v1.2.19 · Update #8';
   static const String releaseDate = '4 Dec 2026';
-  static const String headline = 'Partial Payments, Weekly eTIMS & Monthly Credit Notes';
+  static const String headline = 'KRA Audit Hardening & Credit Note Safeguards';
 
   static const List<String> highlights = [
-    'NEW: Partial Invoice Payments ("Part Pay") — record M-Pesa/Bank/Cheque instalments, see live Paid vs Remaining Balance across Invoices, Dashboard & Monthly Statements, with 1-tap Undo.',
-    'NEW: Weekly eTIMS Cadence (None / Daily / Weekly / Monthly) — hotels billed weekly auto-group into Week 1–Week 5 periods inside KRA & eTIMS Tax.',
-    'NEW: Clear "eTIMS ISSUED" / "NOT ISSUED" / "CREDIT NOTE" badges on every Monthly & Weekly hotel card AND on Monthly Statements so you know immediately if eTIMS was issued.',
-    'NEW: Issue Official KRA Credit Notes (and view Credit Note PDF with QR) directly on Monthly & Weekly consolidated eTIMS invoices!',
-    'UPGRADED: Variable daily pay for Casual Labourers — leave daily rate blank or change the amount freely each day based on work done, with quick KES chips.',
+    'SEALED: Zero double-reporting & instant auto-save — KRA-signed CU numbers and QR links now save immediately upon signing, with server-side duplicate protection on retries.',
+    'SEALED: Full KRA Fiscalized Lock — Invoices List now blocks editing or deleting KRA-fiscalized invoices unless reversed with an official Credit Note first.',
+    'SEALED: Accurate Monthly Tax Totals — Reversed (Credit-Noted) daily, weekly & monthly eTIMS invoices are automatically excluded from active sales totals and shown separately.',
+    'SEALED: Exact Non-VAT Math (Tax Code D) — Non-VAT accounts report 100% of every line item to KRA with exact cent-to-cent header reconciliation and OCR fallback items.',
+    'NEW: Official KRA Credit Note Reason Picker (01–06) & tamper-proof read-only CU/Signature/QR fields after KRA signing.',
   ];
 
   static Future<bool> hasUnseenUpdate(LocalStorageService storage) async {

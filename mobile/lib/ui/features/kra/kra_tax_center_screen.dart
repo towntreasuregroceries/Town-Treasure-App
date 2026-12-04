@@ -164,6 +164,7 @@ class KraTaxCenterScreen extends StatefulWidget {
       initialInvoice.vatMode ?? profile.defaultVatMode.code,
     );
     var isIssuingOscu = false;
+    var autoSavedOscu = false;
     var sdcDateTime = initialInvoice.etimsSdcDateTime ?? '';
     var intrData = initialInvoice.etimsIntrData ?? '';
     int? issuedInvcNo = initialInvoice.etimsInvcNo;
@@ -221,6 +222,10 @@ class KraTaxCenterScreen extends StatefulWidget {
                 profile: profile,
               );
               final alreadyFiscalized = previewInv.isFiscalized;
+              final isLiveOscuSigned = alreadyFiscalized &&
+                  ((issuedInvcNo ?? 0) > 0 || sdcDateTime.trim().isNotEmpty) &&
+                  cuNoCtrl.text.trim().isNotEmpty &&
+                  qrCtrl.text.trim().isNotEmpty;
 
               void applyRateToAll(KraTaxRate rate) {
                 setSheetState(() {
@@ -482,45 +487,98 @@ class KraTaxCenterScreen extends StatefulWidget {
                     profile: profile,
                     buyer: effectiveBuyer,
                   );
-                  setSheetState(() {
-                    isIssuingOscu = false;
-                    cuNoCtrl.text = result.cuInvoiceNumber;
-                    signCtrl.text = result.receiptSignature;
-                    qrCtrl.text = result.qrCodeUrl;
-                    sdcDateTime = result.sdcDateTime;
-                    intrData = result.internalData;
-                    issuedInvcNo = result.invcNo ?? issuedInvcNo;
-                  });
+                  cuNoCtrl.text = result.cuInvoiceNumber;
+                  signCtrl.text = result.receiptSignature;
+                  qrCtrl.text = result.qrCodeUrl;
+                  sdcDateTime = result.sdcDateTime;
+                  intrData = result.internalData;
+                  issuedInvcNo = result.invcNo ?? issuedInvcNo;
+
+                  // Immediately persist the KRA-signed receipt to the Vault so closing
+                  // the sheet or losing power can NEVER lose an already-signed CU/QR.
+                  final signedDraft = buildDraft();
+                  final signedSum = KraTaxCalculator.computeInvoiceTaxSummary(
+                    signedDraft,
+                    profile: profile,
+                  );
+                  await onSave(signedDraft, signedSum);
+                  if (ctx.mounted) {
+                    setSheetState(() {
+                      isIssuingOscu = false;
+                      autoSavedOscu = true;
+                    });
+                  }
                 } catch (e) {
-                  setSheetState(() {
-                    isIssuingOscu = false;
-                    sheetError = UserFriendlyError.format(e);
-                  });
+                  if (ctx.mounted) {
+                    setSheetState(() {
+                      isIssuingOscu = false;
+                      sheetError = UserFriendlyError.format(e);
+                    });
+                  }
                 }
               }
 
               Future<void> issueCreditNoteViaOscu() async {
-                final confirmed = await showDialog<bool>(
+                var selectedReason = '01';
+                final chosenReason = await showDialog<String>(
                   context: ctx,
-                  builder: (dCtx) => AlertDialog(
-                    title: const Text('Issue KRA Credit Note?'),
-                    content: Text(
-                      'This sends a reversal Credit Note (rcptTyCd = R) for CU Invoice ${previewInv.cuInvoiceNumber} to KRA eTIMS.',
+                  builder: (dCtx) => StatefulBuilder(
+                    builder: (dCtx, setDlgState) => AlertDialog(
+                      title: const Text('Issue KRA Credit Note?'),
+                      content: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'This sends an official reversal Credit Note (rcptTyCd = R) for CU Invoice ${previewInv.cuInvoiceNumber} to KRA eTIMS.',
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                            const SizedBox(height: 14),
+                            DropdownButtonFormField<String>(
+                              key: const Key('dropdown_credit_note_reason'),
+                              initialValue: selectedReason,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'KRA Credit Note Reason',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                              items: KraTaxCalculator.creditNoteReasonCodes.entries
+                                  .map(
+                                    (e) => DropdownMenuItem<String>(
+                                      value: e.key,
+                                      child: Text(
+                                        e.value,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setDlgState(() => selectedReason = val);
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(dCtx).pop(),
+                          child: const Text('Cancel'),
+                        ),
+                        FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: AppTheme.danger),
+                          onPressed: () => Navigator.of(dCtx).pop(selectedReason),
+                          child: const Text('Confirm Credit Note'),
+                        ),
+                      ],
                     ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.of(dCtx).pop(false),
-                        child: const Text('Cancel'),
-                      ),
-                      FilledButton(
-                        style: FilledButton.styleFrom(backgroundColor: AppTheme.danger),
-                        onPressed: () => Navigator.of(dCtx).pop(true),
-                        child: const Text('Confirm Credit Note'),
-                      ),
-                    ],
                   ),
                 );
-                if (confirmed != true) return;
+                if (chosenReason == null || chosenReason.isEmpty) return;
                 setSheetState(() {
                   isIssuingOscu = true;
                   sheetError = null;
@@ -530,6 +588,7 @@ class KraTaxCenterScreen extends StatefulWidget {
                     originalInvoice: previewInv,
                     profile: profile,
                     buyer: resolvedBuyer,
+                    refundReasonCode: chosenReason,
                   );
                   await onCreditNoteIssued?.call(previewInv, cn);
                   setSheetState(() => isIssuingOscu = false);
@@ -761,6 +820,8 @@ class KraTaxCenterScreen extends StatefulWidget {
                           child: Text(
                             [
                               'eTIMS Fiscalized · CU: ${cuNoCtrl.text.trim()}',
+                              if (autoSavedOscu)
+                                'Auto-saved to your records immediately.',
                               if (sdcDateTime.isNotEmpty) 'SDC Time: $sdcDateTime',
                               if (initialInvoice.hasCreditNote)
                                 'Credit Note: ${initialInvoice.etimsCreditNoteCuNo}',
@@ -820,28 +881,49 @@ class KraTaxCenterScreen extends StatefulWidget {
                       TextField(
                         key: const Key('field_etims_cu_number'),
                         controller: cuNoCtrl,
-                        decoration: const InputDecoration(
+                        readOnly: isLiveOscuSigned,
+                        decoration: InputDecoration(
                           labelText: 'eTIMS CU / Receipt Number',
                           hintText: 'e.g. KRAMW0123456/0042',
+                          helperText: isLiveOscuSigned
+                              ? 'Signed by KRA · Locked to protect QR integrity'
+                              : null,
+                          suffixIcon: isLiveOscuSigned
+                              ? const Icon(Icons.lock_outline, size: 18)
+                              : null,
                         ),
                       ),
                       const SizedBox(height: 10),
                       TextField(
                         key: const Key('field_etims_rcpt_sign'),
                         controller: signCtrl,
-                        onChanged: syncQrFromSignature,
-                        decoration: const InputDecoration(
+                        readOnly: isLiveOscuSigned,
+                        onChanged: isLiveOscuSigned ? null : syncQrFromSignature,
+                        decoration: InputDecoration(
                           labelText: 'KRA Receipt Signature (Auto-Builds QR)',
                           hintText: 'Paste 16-char KRA signature to build QR link',
+                          helperText: isLiveOscuSigned
+                              ? 'Verified KRA Signature · Read-only'
+                              : null,
+                          suffixIcon: isLiveOscuSigned
+                              ? const Icon(Icons.lock_outline, size: 18)
+                              : null,
                         ),
                       ),
                       const SizedBox(height: 10),
                       TextField(
                         key: const Key('field_etims_qr_url'),
                         controller: qrCtrl,
-                        decoration: const InputDecoration(
+                        readOnly: isLiveOscuSigned,
+                        decoration: InputDecoration(
                           labelText: 'eTIMS QR Verification Link',
                           hintText: 'https://etims.kra.go.ke/...',
+                          helperText: isLiveOscuSigned
+                              ? 'Verified KRA QR Link · Read-only'
+                              : null,
+                          suffixIcon: isLiveOscuSigned
+                              ? const Icon(Icons.lock_outline, size: 18)
+                              : null,
                         ),
                       ),
                       if (sheetError != null) ...[
@@ -2189,6 +2271,11 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
                 _pdfStatRow('Taxable Goods Sales (Net 16%)', 'KES ${_moneyFmt.format(summary.taxableNetSalesTotal)}'),
                 _pdfStatRow('VAT Collected on Sales', 'KES ${_moneyFmt.format(summary.outputVatTotal)}'),
                 _pdfStatRow('VAT Paid on Purchases', 'KES ${_moneyFmt.format(summary.inputVatTotal)}'),
+                if (summary.creditNoteCount > 0)
+                  _pdfStatRow(
+                    'Credit Notes Reversed (${summary.creditNoteCount})',
+                    'KES -${_moneyFmt.format(summary.creditNoteTotal)}',
+                  ),
                 pw.Divider(),
                 _pdfStatRow(
                   summary.netVatPayable >= 0 ? 'Net VAT to Pay KRA' : 'VAT Credit Carried Forward',
@@ -2588,9 +2675,17 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
                     ),
                   ] else ...[
                     _statLine(
-                      'Total Sales (${summary.invoiceCount} invoices)',
+                      'Total Sales (${summary.invoiceCount} active invoices)',
                       summary.exemptSalesTotal + summary.zeroRatedSalesTotal,
                       bold: true,
+                    ),
+                  ],
+                  if (summary.creditNoteCount > 0) ...[
+                    const SizedBox(height: 2),
+                    _statLine(
+                      'Credit Notes Reversed (${summary.creditNoteCount})',
+                      -summary.creditNoteTotal,
+                      color: AppTheme.danger,
                     ),
                   ],
                   const SizedBox(height: 12),
@@ -3030,14 +3125,17 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: bold ? 14 : 13,
-              fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
-              color: AppTheme.slateInk,
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: bold ? 14 : 13,
+                fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+                color: AppTheme.slateInk,
+              ),
             ),
           ),
+          const SizedBox(width: 8),
           Text(
             'KES ${_moneyFmt.format(amount)}',
             style: TextStyle(

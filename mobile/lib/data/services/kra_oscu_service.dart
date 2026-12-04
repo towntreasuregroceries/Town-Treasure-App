@@ -179,6 +179,7 @@ class KraOscuService {
     required Invoice originalInvoice,
     required KraCompanyProfile profile,
     Restaurant? buyer,
+    String refundReasonCode = '01',
   }) async {
     final token = await _requireAccessToken(profile);
     final relayUrl = _resolveRelayUrl(profile);
@@ -194,6 +195,7 @@ class KraOscuService {
       buyer: buyer,
       isCreditNote: true,
       originalInvcNo: origNo,
+      refundReasonCode: refundReasonCode,
     );
 
     final decoded = await _postJson(

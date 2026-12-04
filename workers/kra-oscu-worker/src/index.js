@@ -157,22 +157,73 @@ function enforceEnvironmentAndTinGuard(request, env, auth, tin, sandbox) {
   return null;
 }
 
-async function allocateSequentialInvcNo(env, tin, bhfId) {
+function resolveCmcKey(env, sandbox) {
+  if (sandbox) {
+    return String(env.KRA_SANDBOX_CMC_KEY || env.KRA_CMC_KEY || '').trim();
+  }
+  return String(env.KRA_PROD_CMC_KEY || env.KRA_CMC_KEY || '').trim();
+}
+
+async function allocateSequentialInvcNo(env, tin, bhfId, sandbox = true) {
   if (!env.DB) return 1;
+  const seqTin = sandbox ? tin : `${tin}:PROD`;
   const nowIso = new Date().toISOString();
   await env.DB.prepare(
     'INSERT INTO oscu_sequences (tin, bhf_id, next_invc_no, updated_at) VALUES (?, ?, 1, ?) ON CONFLICT(tin, bhf_id) DO NOTHING',
   )
-    .bind(tin, bhfId, nowIso)
+    .bind(seqTin, bhfId, nowIso)
     .run();
 
   const row = await env.DB.prepare(
     'UPDATE oscu_sequences SET next_invc_no = next_invc_no + 1, updated_at = ? WHERE tin = ? AND bhf_id = ? RETURNING next_invc_no - 1 AS allocated',
   )
-    .bind(nowIso, tin, bhfId)
+    .bind(nowIso, seqTin, bhfId)
     .first();
 
   return Number(row?.allocated ?? 1);
+}
+
+async function findIdempotentSubmission(env, envKey, tin, bhfId, trdInvcNo, rcptTyCd) {
+  if (!env.DB || !trdInvcNo) return null;
+  try {
+    return await env.DB.prepare(
+      'SELECT invc_no, cu_invoice_number, rcpt_sign, intr_data, sdc_date_time, qr_code_url, response_json FROM oscu_submissions WHERE env_key = ? AND tin = ? AND bhf_id = ? AND trd_invc_no = ? AND rcpt_ty_cd = ?',
+    )
+      .bind(envKey, tin, bhfId, trdInvcNo, rcptTyCd)
+      .first();
+  } catch (_) {
+    return null;
+  }
+}
+
+async function recordIdempotentSubmission(env, record) {
+  if (!env.DB || !record.trdInvcNo) return;
+  try {
+    await env.DB.prepare(
+      `INSERT INTO oscu_submissions
+        (env_key, tin, bhf_id, trd_invc_no, rcpt_ty_cd, invc_no, cu_invoice_number, rcpt_sign, intr_data, sdc_date_time, qr_code_url, response_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(env_key, tin, bhf_id, trd_invc_no, rcpt_ty_cd) DO NOTHING`,
+    )
+      .bind(
+        record.envKey,
+        record.tin,
+        record.bhfId,
+        record.trdInvcNo,
+        record.rcptTyCd,
+        record.invcNo,
+        record.cuInvoiceNumber,
+        record.rcptSign,
+        record.intrData,
+        record.sdcDateTime,
+        record.qrCodeUrl,
+        record.responseJson,
+        new Date().toISOString(),
+      )
+      .run();
+  } catch (_) {
+    // Non-fatal: never block returning a valid KRA-signed receipt to the client.
+  }
 }
 
 export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
@@ -188,7 +239,9 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
       {
         ok: true,
         service: 'ttg-kra-oscu',
-        hasCmcKey: Boolean(env.KRA_CMC_KEY),
+        hasCmcKey: Boolean(env.KRA_CMC_KEY || env.KRA_PROD_CMC_KEY || env.KRA_SANDBOX_CMC_KEY),
+        hasSandboxCmcKey: Boolean(env.KRA_SANDBOX_CMC_KEY || env.KRA_CMC_KEY),
+        hasProdCmcKey: Boolean(env.KRA_PROD_CMC_KEY || env.KRA_CMC_KEY),
         hasDb: Boolean(env.DB),
       },
       request,
@@ -198,24 +251,21 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
   const auth = await authenticateSupabaseUser(request, env, fetchImpl);
   if (auth.error) return auth.error;
 
-  const cmcKey = (env.KRA_CMC_KEY || '').trim();
-  // Note: `/oscu/init` (selectInitOsdcInfo) does NOT require an existing cmcKey;
-  // it is the one-time KRA handshake that returns the cmcKey for a new device.
-  if (
-    !cmcKey &&
-    (path === '/oscu/sales' ||
-      path === '/oscu/credit-note' ||
-      path === '/oscu/items/sync' ||
-      path === '/oscu/customer/verify')
-  ) {
-    return jsonResponse(
-      503,
-      {
-        error:
-          'KRA OSCU key (KRA_CMC_KEY) is not added to this server yet. Initialize your OSCU device first or add your KRA GavaConnect CMC key.',
-      },
-      request,
-    );
+  function requireCmcKey(sandbox) {
+    const key = resolveCmcKey(env, sandbox);
+    if (!key) {
+      return {
+        error: jsonResponse(
+          503,
+          {
+            error:
+              'KRA OSCU key (KRA_CMC_KEY) is not added to this server yet. Initialize your OSCU device first or add your KRA GavaConnect CMC key.',
+          },
+          request,
+        ),
+      };
+    }
+    return { key };
   }
 
   if (request.method === 'POST' && path === '/oscu/customer/verify') {
@@ -235,6 +285,9 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
     const sandbox = body?.sandbox === true;
     const guardErr = enforceEnvironmentAndTinGuard(request, env, auth, tin, sandbox);
     if (guardErr) return guardErr;
+    const keyRes = requireCmcKey(sandbox);
+    if (keyRes.error) return keyRes.error;
+    const cmcKey = keyRes.key;
 
     const base = sandbox ? SANDBOX_API_BASE : PROD_API_BASE;
     const kraRes = await fetchImpl(`${base}/selectCustomer`, {
@@ -307,6 +360,7 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
     const sandbox = body?.sandbox === true;
     const guardErr = enforceEnvironmentAndTinGuard(request, env, auth, tin, sandbox);
     if (guardErr) return guardErr;
+    const cmcKey = resolveCmcKey(env, sandbox);
 
     const base = sandbox ? SANDBOX_API_BASE : PROD_API_BASE;
     const kraRes = await fetchImpl(`${base}/selectInitOsdcInfo`, {
@@ -344,6 +398,9 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
     const sandbox = body?.sandbox === true;
     const guardErr = enforceEnvironmentAndTinGuard(request, env, auth, tin, sandbox);
     if (guardErr) return guardErr;
+    const keyRes = requireCmcKey(sandbox);
+    if (keyRes.error) return keyRes.error;
+    const cmcKey = keyRes.key;
 
     const base = sandbox ? SANDBOX_API_BASE : PROD_API_BASE;
     const synced = [];
@@ -416,10 +473,61 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
     const sandbox = body?.sandbox === true;
     const guardErr = enforceEnvironmentAndTinGuard(request, env, auth, tin, sandbox);
     if (guardErr) return guardErr;
+    const keyRes = requireCmcKey(sandbox);
+    if (keyRes.error) return keyRes.error;
+    const cmcKey = keyRes.key;
+
+    if (reqPayload.itemList.length === 0) {
+      return jsonResponse(
+        400,
+        { error: 'At least one invoice item is required before submitting to KRA eTIMS.' },
+        request,
+      );
+    }
+
+    const envKey = sandbox ? 'sbx' : 'prod';
+    const rcptTyCd = isCreditNote ? 'R' : (reqPayload.rcptTyCd || 'S');
+    const trdInvcNo = String(reqPayload.trdInvcNo || '').trim();
+
+    // Server-side idempotency guard: if this exact invoice/credit-note was
+    // already signed by KRA, replay the signed receipt instead of double-reporting.
+    if (trdInvcNo) {
+      const existingSub = await findIdempotentSubmission(
+        env,
+        envKey,
+        tin,
+        bhfId,
+        trdInvcNo,
+        rcptTyCd,
+      );
+      if (existingSub && existingSub.cu_invoice_number && existingSub.rcpt_sign) {
+        let cachedData = {};
+        try {
+          cachedData = JSON.parse(existingSub.response_json || '{}');
+        } catch (_) {}
+        return jsonResponse(
+          200,
+          {
+            ok: true,
+            idempotentReplay: true,
+            invcNo: Number(existingSub.invc_no),
+            cuInvoiceNumber: String(existingSub.cu_invoice_number),
+            qrCodeUrl: String(existingSub.qr_code_url || ''),
+            data: {
+              ...cachedData,
+              rcptSign: String(existingSub.rcpt_sign),
+              intrData: String(existingSub.intr_data || cachedData.intrData || ''),
+              sdcDateTime: String(existingSub.sdc_date_time || cachedData.sdcDateTime || ''),
+            },
+          },
+          request,
+        );
+      }
+    }
 
     let invcNo = Number(reqPayload.invcNo ?? 0);
     if (!Number.isInteger(invcNo) || invcNo <= 0) {
-      invcNo = await allocateSequentialInvcNo(env, tin, bhfId);
+      invcNo = await allocateSequentialInvcNo(env, tin, bhfId, sandbox);
     }
 
     const normalizedItems = reqPayload.itemList.map((it) => ({
@@ -509,13 +617,31 @@ export async function handleOscuRequest(request, env, _ctx, fetchImpl = fetch) {
     const qrCodeUrl = rcptSign
       ? `${host}/common/link/etims/receipt/indexEtimsInvoiceData?Data=${tin}${bhfId}${rcptSign}`
       : '';
+    const cuInvoiceNumber = `${cuSerial}/${rcptNo}`;
+
+    if (trdInvcNo && rcptSign) {
+      await recordIdempotentSubmission(env, {
+        envKey,
+        tin,
+        bhfId,
+        trdInvcNo,
+        rcptTyCd,
+        invcNo,
+        cuInvoiceNumber,
+        rcptSign,
+        intrData: String(data.intrData || data.intrlData || ''),
+        sdcDateTime: String(data.sdcDateTime || data.vsdcRcptPbctDate || ''),
+        qrCodeUrl,
+        responseJson: JSON.stringify(data),
+      });
+    }
 
     return jsonResponse(
       200,
       {
         ok: true,
         invcNo,
-        cuInvoiceNumber: `${cuSerial}/${rcptNo}`,
+        cuInvoiceNumber,
         qrCodeUrl,
         data,
       },

@@ -13,9 +13,11 @@ async function loadOscuWorker() {
 function createFakeOscuD1() {
   const seq = new Map();
   const items = new Map();
+  const submissions = new Map();
   return {
     seq,
     items,
+    submissions,
     prepare(rawSql) {
       const sql = rawSql.replace(/\s+/g, ' ').trim();
       const stmt = {
@@ -42,6 +44,21 @@ function createFakeOscuD1() {
             });
             return { meta: { changes: 1 } };
           }
+          if (sql.startsWith('INSERT INTO oscu_submissions')) {
+            const k = `${a[0]}|${a[1]}|${a[2]}|${a[3]}|${a[4]}`;
+            if (!submissions.has(k)) {
+              submissions.set(k, {
+                invc_no: a[5],
+                cu_invoice_number: a[6],
+                rcpt_sign: a[7],
+                intr_data: a[8],
+                sdc_date_time: a[9],
+                qr_code_url: a[10],
+                response_json: a[11],
+              });
+            }
+            return { meta: { changes: 1 } };
+          }
           throw new Error(`Unhandled RUN SQL: ${sql}`);
         },
         async first() {
@@ -51,6 +68,10 @@ function createFakeOscuD1() {
             const cur = seq.get(key) ?? 1;
             seq.set(key, cur + 1);
             return { allocated: cur };
+          }
+          if (sql.startsWith('SELECT invc_no, cu_invoice_number')) {
+            const k = `${a[0]}|${a[1]}|${a[2]}|${a[3]}|${a[4]}`;
+            return submissions.get(k) || null;
           }
           throw new Error(`Unhandled FIRST SQL: ${sql}`);
         },
@@ -258,4 +279,96 @@ test('kra-oscu worker allocates atomic D1 sequence, calls /saveTrnsSalesOsdc, su
   assert.equal(crJson.invcNo, 2);
   assert.equal(calls[3].payload.rcptTyCd, 'R');
   assert.equal(calls[3].payload.orgInvcNo, 1);
+});
+
+test('kra-oscu worker enforces idempotency replay, rejects empty items, and isolates SBX vs PROD keys/sequences', async () => {
+  const { handleOscuRequest } = await loadOscuWorker();
+  const db = createFakeOscuD1();
+  const env = {
+    DB: db,
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_ANON_KEY: 'anon-key',
+    ALLOWED_OWNER_EMAILS: 'veronjuguna89@gmail.com',
+    KRA_SANDBOX_CMC_KEY: 'sbx-secret-key',
+    KRA_PROD_CMC_KEY: 'prod-secret-key',
+  };
+
+  let kraSubmitCount = 0;
+  const seenKeys = [];
+  const fakeFetch = async (url, init = {}) => {
+    if (String(url).includes('/auth/v1/user')) {
+      return new Response(
+        JSON.stringify({ id: 'owner-1', email: 'veronjuguna89@gmail.com' }),
+        { status: 200 },
+      );
+    }
+    kraSubmitCount++;
+    seenKeys.push(init.headers?.cmcKey);
+    return new Response(
+      JSON.stringify({
+        resultCd: '000',
+        data: {
+          curRcptNo: kraSubmitCount,
+          rcptSign: `SIGN00000000000${kraSubmitCount}`,
+          sdcDateTime: '20261204163000',
+        },
+      }),
+      { status: 200 },
+    );
+  };
+
+  // Empty itemList rejected cleanly with 400
+  const emptyRes = await handleOscuRequest(
+    new Request('https://oscu.example/oscu/sales', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sandbox: true,
+        saveTrnsSalesReq: { tin: 'P052406510R', bhfId: '00', trdInvcNo: 'TTG-EMPTY', itemList: [] },
+      }),
+    }),
+    env,
+    {},
+    fakeFetch,
+  );
+  assert.equal(emptyRes.status, 400);
+  assert.equal(kraSubmitCount, 0);
+
+  // First submission to Sandbox signs with KRA_SANDBOX_CMC_KEY
+  const makeReq = (sandbox) =>
+    new Request('https://oscu.example/oscu/sales', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sandbox,
+        cuSerial: 'KRACU0400001379',
+        saveTrnsSalesReq: {
+          tin: 'P052406510R',
+          bhfId: '00',
+          trdInvcNo: 'TTG-IDEM-1',
+          itemList: [{ itemNm: 'Tomatoes', taxTyCd: 'D', totAmt: 5000 }],
+        },
+      }),
+    });
+
+  const first = await (await handleOscuRequest(makeReq(true), env, {}, fakeFetch)).json();
+  assert.equal(first.ok, true);
+  assert.equal(first.idempotentReplay, undefined);
+  assert.equal(kraSubmitCount, 1);
+  assert.equal(seenKeys[0], 'sbx-secret-key');
+
+  // Exact retry on Sandbox MUST replay from D1 without calling KRA a second time!
+  const retry = await (await handleOscuRequest(makeReq(true), env, {}, fakeFetch)).json();
+  assert.equal(retry.ok, true);
+  assert.equal(retry.idempotentReplay, true);
+  assert.equal(retry.cuInvoiceNumber, first.cuInvoiceNumber);
+  assert.equal(retry.invcNo, first.invcNo);
+  assert.equal(kraSubmitCount, 1);
+
+  // Same trdInvcNo on Production uses KRA_PROD_CMC_KEY & independent sequence starting at 1
+  const prod = await (await handleOscuRequest(makeReq(false), env, {}, fakeFetch)).json();
+  assert.equal(prod.ok, true);
+  assert.equal(prod.invcNo, 1);
+  assert.equal(kraSubmitCount, 2);
+  assert.equal(seenKeys[1], 'prod-secret-key');
 });
