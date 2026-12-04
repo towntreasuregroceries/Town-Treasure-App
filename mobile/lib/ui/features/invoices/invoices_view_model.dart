@@ -979,6 +979,7 @@ class InvoicesViewModel extends ChangeNotifier {
     final updated = inv.copyWith(
       status: 'paid',
       paidDate: InvoiceFormatters.todayIso(),
+      paidAmount: inv.totalSell,
       updatedAt: DateTime.now().toUtc().toIso8601String(),
     );
     list[idx] = updated;
@@ -1052,6 +1053,8 @@ class InvoicesViewModel extends ChangeNotifier {
     final updated = inv.copyWith(
       status: 'pending',
       clearPaidDate: true,
+      paidAmount: 0,
+      payments: const [],
       updatedAt: DateTime.now().toUtc().toIso8601String(),
     );
     list[idx] = updated;
@@ -1061,6 +1064,113 @@ class InvoicesViewModel extends ChangeNotifier {
       ok: true,
       synced: synced,
       message: 'Invoice ${updated.number} marked as unpaid (pending)',
+    );
+  }
+
+  /// Records a partial (or final balance) instalment payment against an invoice.
+  /// Automatically marks the invoice `paid` when cumulative payments cover `totalSell`,
+  /// or `partial` while a balance remains.
+  Future<ActionOutcome> recordPartialPayment({
+    required String invoiceId,
+    required double amount,
+    String? date,
+    String method = '',
+    String reference = '',
+    String notes = '',
+  }) async {
+    if (amount <= 0) {
+      return const ActionOutcome(
+        ok: false,
+        synced: false,
+        message: 'Enter a payment amount greater than 0.',
+      );
+    }
+    final idx = _vault.invoices.indexWhere((i) => i.id == invoiceId);
+    if (idx < 0) {
+      return const ActionOutcome(
+        ok: false,
+        synced: false,
+        message: 'Invoice not found.',
+      );
+    }
+    final list = List<Invoice>.from(_vault.invoices);
+    final inv = list[idx];
+    final payDate = (date != null && date.trim().length >= 10)
+        ? date.trim().substring(0, 10)
+        : InvoiceFormatters.todayIso();
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+
+    final payment = InvoicePayment(
+      id: AppHelpers.genId(),
+      amount: amount,
+      date: payDate,
+      method: method.trim(),
+      reference: reference.trim(),
+      notes: notes.trim(),
+      createdAt: nowIso,
+    );
+    final nextPayments = [...inv.payments, payment];
+    final nextPaidTotal = nextPayments.fold<double>(0.0, (s, p) => s + p.amount);
+    final isNowFullyPaid =
+        inv.totalSell > 0 && nextPaidTotal + 0.01 >= inv.totalSell;
+
+    final updated = inv.copyWith(
+      status: isNowFullyPaid ? 'paid' : 'partial',
+      paidDate: isNowFullyPaid ? payDate : inv.paidDate,
+      paidAmount: isNowFullyPaid ? inv.totalSell : nextPaidTotal,
+      payments: nextPayments,
+      updatedAt: nowIso,
+    );
+    list[idx] = updated;
+    await _vault.setInvoices(list, sync: false);
+    final synced = await _boundedSync();
+    return ActionOutcome(
+      ok: true,
+      synced: synced,
+      message: isNowFullyPaid
+          ? 'Invoice ${updated.number} fully paid!'
+          : 'Recorded KES ${InvoiceFormatters.formatMoney(amount)} · Balance KES ${InvoiceFormatters.formatMoney(updated.balanceDue)}',
+    );
+  }
+
+  /// Removes a single partial payment instalment and recalculates status/balance.
+  Future<ActionOutcome> undoPartialPayment({
+    required String invoiceId,
+    required String paymentId,
+  }) async {
+    final idx = _vault.invoices.indexWhere((i) => i.id == invoiceId);
+    if (idx < 0) {
+      return const ActionOutcome(
+        ok: false,
+        synced: false,
+        message: 'Invoice not found.',
+      );
+    }
+    final list = List<Invoice>.from(_vault.invoices);
+    final inv = list[idx];
+    final nextPayments =
+        inv.payments.where((p) => p.id != paymentId).toList();
+    final nextPaidTotal = nextPayments.fold<double>(0.0, (s, p) => s + p.amount);
+    final isNowFullyPaid =
+        inv.totalSell > 0 && nextPaidTotal + 0.01 >= inv.totalSell;
+    final nextStatus = isNowFullyPaid
+        ? 'paid'
+        : (nextPaidTotal > 0.01 ? 'partial' : 'pending');
+
+    final updated = inv.copyWith(
+      status: nextStatus,
+      clearPaidDate: !isNowFullyPaid,
+      paidAmount: nextPaidTotal,
+      payments: nextPayments,
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
+    );
+    list[idx] = updated;
+    await _vault.setInvoices(list, sync: false);
+    final synced = await _boundedSync();
+    return ActionOutcome(
+      ok: true,
+      synced: synced,
+      message: 'Payment reversed · Balance KES ${InvoiceFormatters.formatMoney(updated.balanceDue)}',
     );
   }
 

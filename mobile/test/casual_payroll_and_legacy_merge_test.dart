@@ -133,6 +133,33 @@ void main() {
       await vm.undoPaymentById(firstPayment.id);
       expect(vm.getStaffPaidTotalForMonth(casual.id, '2026-12'), 400);
       expect(vault.expenses.where((e) => e.category == 'salaries').length, 1);
+
+      // Variable-rate casual worker (salary == 0) paid different amounts on different days
+      await vm.saveStaff(
+        name: 'Mary Wanjiku',
+        role: 'Casual Sorter',
+        salary: 0,
+        phone: '',
+        payDay: '5',
+        payType: Staff.payTypeDaily,
+      );
+      final varWorker = vm.dailyStaff.firstWhere((w) => w.name == 'Mary Wanjiku');
+      expect(varWorker.salary, 0);
+      await vm.recordDailyWagePayment(
+        staffId: varWorker.id,
+        daysWorked: 1.0,
+        customAmount: 700,
+        datePaid: '2026-12-03',
+        notes: 'Light sorting day',
+      );
+      await vm.recordDailyWagePayment(
+        staffId: varWorker.id,
+        daysWorked: 1.0,
+        customAmount: 1200,
+        datePaid: '2026-12-04',
+        notes: 'Heavy lorry offload',
+      );
+      expect(vm.getStaffPaidTotalForMonth(varWorker.id, '2026-12'), 1900);
     });
   });
 

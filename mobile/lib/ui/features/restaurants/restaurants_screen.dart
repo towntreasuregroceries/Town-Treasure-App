@@ -378,9 +378,12 @@ class _RestaurantCard extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
-                                restaurant.etimsCadence == EtimsCadence.daily
-                                    ? 'Daily eTIMS'
-                                    : 'Monthly eTIMS',
+                                switch (restaurant.etimsCadence) {
+                                  EtimsCadence.daily => 'Daily eTIMS',
+                                  EtimsCadence.weekly => 'Weekly eTIMS',
+                                  EtimsCadence.monthly => 'Monthly eTIMS',
+                                  EtimsCadence.none => '',
+                                },
                                 style: const TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w700,
@@ -1099,9 +1102,11 @@ class _RestaurantEditorSheetState extends State<_RestaurantEditorSheet> {
               const SizedBox(height: 6),
               SegmentedButton<EtimsCadence>(
                 key: const Key('segmented_restaurant_etims'),
+                showSelectedIcon: false,
                 segments: const [
                   ButtonSegment(value: EtimsCadence.none, label: Text('None')),
                   ButtonSegment(value: EtimsCadence.daily, label: Text('Daily')),
+                  ButtonSegment(value: EtimsCadence.weekly, label: Text('Weekly')),
                   ButtonSegment(value: EtimsCadence.monthly, label: Text('Monthly')),
                 ],
                 selected: {_etimsCadence},

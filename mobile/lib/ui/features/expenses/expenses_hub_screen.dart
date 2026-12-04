@@ -434,9 +434,11 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
                               ),
                               decoration: InputDecoration(
                                 labelText: isDaily
-                                    ? 'Daily Rate (KES / day)'
+                                    ? 'Default Daily Rate (Optional)'
                                     : 'Monthly Salary (KES)',
-                                hintText: isDaily ? 'e.g. 800' : 'e.g. 25000',
+                                hintText: isDaily
+                                    ? 'Blank if pay varies daily'
+                                    : 'e.g. 25000',
                               ),
                             ),
                           ),
@@ -470,12 +472,12 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
                           final name = nameCtrl.text.trim();
                           final salary =
                               double.tryParse(salaryCtrl.text.trim()) ?? 0;
-                          if (name.isEmpty || salary <= 0) {
+                          if (name.isEmpty || (!isDaily && salary <= 0)) {
                             ScaffoldMessenger.of(ctx).showSnackBar(
                               SnackBar(
                                 content: Text(
                                   isDaily
-                                      ? 'Worker name and daily rate are required'
+                                      ? 'Worker name is required'
                                       : 'Staff name and salary are required',
                                 ),
                               ),
@@ -558,13 +560,39 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${worker.role.isEmpty ? 'Casual Worker' : worker.role} · Rate: KES ${ExpensesViewModel.formatMoney(worker.salary)} / day',
+                        worker.salary > 0
+                            ? '${worker.role.isEmpty ? 'Casual Worker' : worker.role} · Suggested KES ${ExpensesViewModel.formatMoney(worker.salary)}/day (enter any amount for today)'
+                            : '${worker.role.isEmpty ? 'Casual Worker' : worker.role} · Variable daily pay — enter today\'s wage below',
                         style: const TextStyle(
                           fontSize: 12.5,
                           color: AppTheme.slateMuted,
                         ),
                       ),
                       const SizedBox(height: 12),
+                      const Text(
+                        'QUICK AMOUNTS (KES)',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.slateMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final amt in const [500, 700, 800, 1000, 1200, 1500])
+                            ActionChip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text('KES $amt'),
+                              onPressed: () {
+                                amountCtrl.text = '$amt';
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
                       const Text(
                         'DAYS WORKED',
                         style: TextStyle(
@@ -590,8 +618,10 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
                               onSelected: (_) {
                                 setSheetState(() {
                                   daysWorked = opt.days;
-                                  amountCtrl.text =
-                                      (worker.salary * opt.days).round().toString();
+                                  if (worker.salary > 0) {
+                                    amountCtrl.text =
+                                        (worker.salary * opt.days).round().toString();
+                                  }
                                 });
                               },
                             ),
@@ -603,6 +633,7 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
                           Expanded(
                             child: TextField(
                               key: const Key('field_daily_wage_amount'),
+                              autofocus: worker.salary <= 0,
                               controller: amountCtrl,
                               keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true,
@@ -2749,7 +2780,9 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
-                                      '${w.role.isEmpty ? 'Casual Labourer' : w.role} · KES ${ExpensesViewModel.formatMoney(w.salary)}/day',
+                                      w.salary > 0
+                                          ? '${w.role.isEmpty ? 'Casual Labourer' : w.role} · Default KES ${ExpensesViewModel.formatMoney(w.salary)}/day (varies per day)'
+                                          : '${w.role.isEmpty ? 'Casual Labourer' : w.role} · Variable daily pay',
                                       style: const TextStyle(
                                         fontSize: 12.5,
                                         color: AppTheme.slateMuted,

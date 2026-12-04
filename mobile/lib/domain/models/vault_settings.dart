@@ -62,10 +62,14 @@ class VaultSettings {
     String monthYm,
     Restaurant? restaurant, {
     String? fallbackName,
+    String? weekCode,
   }) {
-    final targetId = MonthlyClientEtims.buildId(monthYm, restaurant, fallbackName);
+    final targetId =
+        MonthlyClientEtims.buildId(monthYm, restaurant, fallbackName, weekCode);
     for (final rec in monthlyEtimsRecords) {
       if (rec.id == targetId) return rec;
+      if (weekCode != null && weekCode.trim().isNotEmpty) continue;
+      if (rec.isWeekly) continue;
       if (rec.month == monthYm &&
           restaurant != null &&
           restaurant.id.isNotEmpty &&
@@ -80,6 +84,29 @@ class VaultSettings {
       }
     }
     return null;
+  }
+
+  /// Returns all consolidated (monthly or weekly) eTIMS records for a client in [monthYm].
+  List<MonthlyClientEtims> findConsolidatedEtimsForMonth(
+    String monthYm,
+    Restaurant? restaurant, {
+    String? fallbackName,
+  }) {
+    final nameToMatch =
+        (restaurant?.name ?? fallbackName ?? '').trim().toLowerCase();
+    return monthlyEtimsRecords.where((rec) {
+      if (rec.month != monthYm) return false;
+      if (restaurant != null &&
+          restaurant.id.isNotEmpty &&
+          rec.restaurantId == restaurant.id) {
+        return true;
+      }
+      if (nameToMatch.isNotEmpty &&
+          rec.restaurantName.trim().toLowerCase() == nameToMatch) {
+        return true;
+      }
+      return false;
+    }).toList();
   }
 
   /// Returns all stored personal document metadata (including soft-deleted tombstones for sync).

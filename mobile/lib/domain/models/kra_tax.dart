@@ -877,14 +877,16 @@ class KraNameMatchResult {
   final String summary;
 }
 
-/// Consolidated monthly eTIMS invoice / QR record for a hotel or corporate client
-/// billed on a monthly statement rather than per-delivery daily eTIMS.
+/// Consolidated monthly or weekly eTIMS invoice / QR / credit-note record for
+/// a hotel or corporate client billed on a consolidated cadence rather than daily.
 class MonthlyClientEtims {
   const MonthlyClientEtims({
     required this.id,
     required this.month,
     required this.restaurantId,
     required this.restaurantName,
+    this.periodType = 'monthly',
+    this.periodLabel = '',
     this.cuInvoiceNumber = '',
     this.rcptSign = '',
     this.qrCodeUrl = '',
@@ -898,6 +900,9 @@ class MonthlyClientEtims {
     this.sdcDateTime = '',
     this.intrData = '',
     this.lineTaxRates = const {},
+    this.creditNoteCuNo = '',
+    this.creditNoteQrUrl = '',
+    this.creditNoteAt,
     this.updatedAt,
   });
 
@@ -905,6 +910,8 @@ class MonthlyClientEtims {
   final String month;
   final String restaurantId;
   final String restaurantName;
+  final String periodType;
+  final String periodLabel;
   final String cuInvoiceNumber;
   final String rcptSign;
   final String qrCodeUrl;
@@ -918,20 +925,49 @@ class MonthlyClientEtims {
   final String sdcDateTime;
   final String intrData;
   final Map<String, String> lineTaxRates;
+  final String creditNoteCuNo;
+  final String creditNoteQrUrl;
+  final String? creditNoteAt;
   final String? updatedAt;
 
   bool get hasQr => qrCodeUrl.trim().isNotEmpty;
   bool get isFiscalized =>
       qrCodeUrl.trim().isNotEmpty || cuInvoiceNumber.trim().isNotEmpty;
+  bool get hasCreditNote => creditNoteCuNo.trim().isNotEmpty;
+  bool get isWeekly => periodType.trim().toLowerCase() == 'weekly';
 
-  static String buildId(String monthYm, Restaurant? restaurant, [String? fallbackName]) {
+  /// Maps a `YYYY-MM-DD` date into a clean 7-day weekly bucket (`W1`..`W5`)
+  /// within its calendar month for weekly consolidated eTIMS clients.
+  static ({String code, String label}) weekBucketForDate(String rawDate) {
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(rawDate.trim());
+    final day = m != null ? (int.tryParse(m.group(3)!) ?? 1) : 1;
+    final weekNum = ((day - 1) ~/ 7) + 1;
+    final startDay = ((weekNum - 1) * 7) + 1;
+    final endDay = weekNum == 5 ? 31 : (weekNum * 7);
+    final padStart = startDay.toString().padLeft(2, '0');
+    final padEnd = endDay.toString().padLeft(2, '0');
+    return (
+      code: 'W$weekNum',
+      label: 'Week $weekNum ($padStart–$padEnd)',
+    );
+  }
+
+  static String buildId(
+    String monthYm,
+    Restaurant? restaurant, [
+    String? fallbackName,
+    String? weekCode,
+  ]) {
     final restKey = (restaurant != null && restaurant.id.trim().isNotEmpty)
         ? restaurant.id.trim()
         : (fallbackName ?? restaurant?.name ?? 'client')
             .trim()
             .toLowerCase()
             .replaceAll(RegExp(r'[^a-z0-9]+'), '_');
-    return '${monthYm.trim()}_$restKey';
+    final periodPrefix = (weekCode != null && weekCode.trim().isNotEmpty)
+        ? '${monthYm.trim()}-${weekCode.trim().toUpperCase()}'
+        : monthYm.trim();
+    return '${periodPrefix}_$restKey';
   }
 
   factory MonthlyClientEtims.fromJson(Map<String, dynamic> json) {
@@ -949,6 +985,8 @@ class MonthlyClientEtims {
       month: (json['month'] ?? '').toString(),
       restaurantId: (json['restaurantId'] ?? '').toString(),
       restaurantName: (json['restaurantName'] ?? '').toString(),
+      periodType: (json['periodType'] ?? 'monthly').toString(),
+      periodLabel: (json['periodLabel'] ?? '').toString(),
       cuInvoiceNumber: (json['cuInvoiceNumber'] ?? '').toString(),
       rcptSign: (json['rcptSign'] ?? '').toString(),
       qrCodeUrl: (json['qrCodeUrl'] ?? '').toString(),
@@ -966,6 +1004,9 @@ class MonthlyClientEtims {
       sdcDateTime: (json['sdcDateTime'] ?? '').toString(),
       intrData: (json['intrData'] ?? '').toString(),
       lineTaxRates: parsedRates,
+      creditNoteCuNo: (json['creditNoteCuNo'] ?? '').toString(),
+      creditNoteQrUrl: (json['creditNoteQrUrl'] ?? '').toString(),
+      creditNoteAt: json['creditNoteAt']?.toString(),
       updatedAt: json['updatedAt']?.toString(),
     );
   }
@@ -976,6 +1017,8 @@ class MonthlyClientEtims {
       'month': month,
       'restaurantId': restaurantId,
       'restaurantName': restaurantName,
+      if (isWeekly) 'periodType': 'weekly',
+      if (periodLabel.isNotEmpty) 'periodLabel': periodLabel,
       'cuInvoiceNumber': cuInvoiceNumber,
       'rcptSign': rcptSign,
       'qrCodeUrl': qrCodeUrl,
@@ -989,6 +1032,10 @@ class MonthlyClientEtims {
       if (sdcDateTime.isNotEmpty) 'sdcDateTime': sdcDateTime,
       if (intrData.isNotEmpty) 'intrData': intrData,
       if (lineTaxRates.isNotEmpty) 'lineTaxRates': lineTaxRates,
+      if (creditNoteCuNo.isNotEmpty) 'creditNoteCuNo': creditNoteCuNo,
+      if (creditNoteQrUrl.isNotEmpty) 'creditNoteQrUrl': creditNoteQrUrl,
+      if (creditNoteAt != null && creditNoteAt!.isNotEmpty)
+        'creditNoteAt': creditNoteAt,
       if (updatedAt != null) 'updatedAt': updatedAt,
     };
   }
@@ -998,6 +1045,8 @@ class MonthlyClientEtims {
     String? month,
     String? restaurantId,
     String? restaurantName,
+    String? periodType,
+    String? periodLabel,
     String? cuInvoiceNumber,
     String? rcptSign,
     String? qrCodeUrl,
@@ -1011,6 +1060,9 @@ class MonthlyClientEtims {
     String? sdcDateTime,
     String? intrData,
     Map<String, String>? lineTaxRates,
+    String? creditNoteCuNo,
+    String? creditNoteQrUrl,
+    String? creditNoteAt,
     String? updatedAt,
   }) {
     return MonthlyClientEtims(
@@ -1018,6 +1070,8 @@ class MonthlyClientEtims {
       month: month ?? this.month,
       restaurantId: restaurantId ?? this.restaurantId,
       restaurantName: restaurantName ?? this.restaurantName,
+      periodType: periodType ?? this.periodType,
+      periodLabel: periodLabel ?? this.periodLabel,
       cuInvoiceNumber: cuInvoiceNumber ?? this.cuInvoiceNumber,
       rcptSign: rcptSign ?? this.rcptSign,
       qrCodeUrl: qrCodeUrl ?? this.qrCodeUrl,
@@ -1031,6 +1085,9 @@ class MonthlyClientEtims {
       sdcDateTime: sdcDateTime ?? this.sdcDateTime,
       intrData: intrData ?? this.intrData,
       lineTaxRates: lineTaxRates ?? this.lineTaxRates,
+      creditNoteCuNo: creditNoteCuNo ?? this.creditNoteCuNo,
+      creditNoteQrUrl: creditNoteQrUrl ?? this.creditNoteQrUrl,
+      creditNoteAt: creditNoteAt ?? this.creditNoteAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }

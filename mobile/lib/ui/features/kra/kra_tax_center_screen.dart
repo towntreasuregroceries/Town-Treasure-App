@@ -784,6 +784,37 @@ class KraTaxCenterScreen extends StatefulWidget {
                             label: const Text('Issue KRA Credit Note (Reverse)'),
                           ),
                         ],
+                        if (initialInvoice.hasCreditNote) ...[
+                          const SizedBox(height: 8),
+                          FilledButton.tonalIcon(
+                            key: const Key('btn_preview_credit_note_pdf'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppTheme.dangerSurface,
+                              foregroundColor: AppTheme.danger,
+                            ),
+                            onPressed: () {
+                              final cnInv = buildDraft();
+                              AppPrintHelper.openPreview(
+                                context,
+                                document: PrintableDocument(
+                                  title: 'Credit Note — ${cnInv.number}',
+                                  filename: 'CreditNote_${cnInv.number}.pdf',
+                                  supportsThermalRoll: false,
+                                  buildPdf: (format) =>
+                                      InvoicePdfBuilder.buildPdfBytes(
+                                    invoice: cnInv,
+                                    restaurant: resolvedBuyer,
+                                    settings: vault.settings,
+                                    pageFormat: format,
+                                    creditNoteMode: true,
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.picture_as_pdf_outlined),
+                            label: const Text('View Official Credit Note PDF'),
+                          ),
+                        ],
                       ],
                       const SizedBox(height: 10),
                       TextField(
@@ -1624,6 +1655,11 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
     final grouped = <String, List<Invoice>>{};
     final resolvedRestaurants = <String, Restaurant?>{};
     final displayNames = <String, String>{};
+    final weekCodes = <String, String?>{};
+    final periodLabels = <String, String>{};
+    final monthLabel = DateFormat('MMM yyyy').format(
+      DateTime.tryParse('$_selectedMonth-01') ?? DateTime.now(),
+    );
 
     for (final inv in monthInvoices) {
       final res = Restaurant.resolveInvoiceRestaurant(
@@ -1634,14 +1670,23 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
       if (!_showAllClients && rest?.etimsCadence == EtimsCadence.daily) {
         continue;
       }
+      final isWeeklyClient = rest?.etimsCadence == EtimsCadence.weekly;
+      final weekInfo = isWeeklyClient
+          ? MonthlyClientEtims.weekBucketForDate(inv.date)
+          : null;
       final keyId = MonthlyClientEtims.buildId(
         _selectedMonth,
         rest,
         inv.restaurantName,
+        weekInfo?.code,
       );
       grouped.putIfAbsent(keyId, () => []).add(inv);
       resolvedRestaurants[keyId] ??= rest;
       displayNames[keyId] ??= rest?.name ?? inv.restaurantName;
+      weekCodes[keyId] = weekInfo?.code;
+      periodLabels[keyId] = weekInfo != null
+          ? '${weekInfo.label} $monthLabel'
+          : monthLabel;
     }
 
     final result = <_MonthlyClientGroup>[];
@@ -1649,11 +1694,14 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
       final invs = entry.value..sort((a, b) => a.date.compareTo(b.date));
       final rest = resolvedRestaurants[entry.key];
       final name = displayNames[entry.key] ?? 'Client';
+      final wCode = weekCodes[entry.key];
+      final pLabel = periodLabels[entry.key] ?? monthLabel;
       final totalSell = invs.fold<double>(0, (s, i) => s + i.totalSell);
       final existing = widget.vault.settings.findMonthlyEtims(
         _selectedMonth,
         rest,
         fallbackName: name,
+        weekCode: wCode,
       );
       result.add(
         _MonthlyClientGroup(
@@ -1663,16 +1711,25 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
           invoices: invs,
           totalSell: totalSell,
           existingEtims: existing,
+          weekCode: wCode,
+          periodLabel: pLabel,
         ),
       );
     }
-    result.sort((a, b) => b.totalSell.compareTo(a.totalSell));
+    result.sort((a, b) {
+      final byTotal = b.totalSell.compareTo(a.totalSell);
+      if (a.clientName == b.clientName) {
+        return (a.weekCode ?? '').compareTo(b.weekCode ?? '');
+      }
+      return byTotal;
+    });
     return result;
   }
 
   Future<void> _openMonthlyClientEtimsSheet(_MonthlyClientGroup group) async {
     final profile = widget.vault.kraProfile;
     final existing = group.existingEtims;
+    final isWeekly = group.isWeekly;
     final consolidatedItems = <InvoiceLineItem>[];
     var dailyFiscalizedCount = 0;
 
@@ -1706,12 +1763,16 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
     }
 
     final yrMonthCompact = _selectedMonth.replaceAll('-', '');
+    final docPrefix = isWeekly ? 'WK-${group.weekCode ?? 'W1'}' : 'STMT';
+    final periodLastDate = group.invoices.isNotEmpty
+        ? group.invoices.last.date
+        : '$_selectedMonth-28';
     final consolidatedTemplate = Invoice(
       id: group.keyId,
-      number: 'STMT-$yrMonthCompact-${group.keyId.hashCode.abs() % 10000}',
+      number: '$docPrefix-$yrMonthCompact-${group.keyId.hashCode.abs() % 10000}',
       restaurantId: group.restaurant?.id ?? '',
       restaurantName: group.clientName,
-      date: '$_selectedMonth-28',
+      date: periodLastDate,
       items: consolidatedItems,
       totalSell: group.totalSell,
       vatMode: existing?.vatMode ?? profile.defaultVatMode.code,
@@ -1721,6 +1782,9 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
       etimsSdcDateTime: existing?.sdcDateTime ?? '',
       etimsIntrData: existing?.intrData ?? '',
       etimsInvcNo: existing?.invcNo,
+      etimsCreditNoteCuNo: existing?.creditNoteCuNo,
+      etimsCreditNoteQrData: existing?.creditNoteQrUrl,
+      etimsCreditNoteAt: existing?.creditNoteAt,
     );
 
     MonthlyClientEtims toMonthlyRecord(
@@ -1739,6 +1803,8 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
         month: _selectedMonth,
         restaurantId: group.restaurant?.id ?? '',
         restaurantName: group.clientName,
+        periodType: isWeekly ? 'weekly' : 'monthly',
+        periodLabel: group.periodLabel,
         cuInvoiceNumber: (draft.cuInvoiceNumber ?? '').trim(),
         rcptSign: (draft.etimsRcptSign ?? '').trim(),
         qrCodeUrl: (draft.etimsQrData ?? '').trim(),
@@ -1752,24 +1818,68 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
         sdcDateTime: draft.etimsSdcDateTime ?? '',
         intrData: draft.etimsIntrData ?? '',
         lineTaxRates: lineRates,
+        creditNoteCuNo: (draft.etimsCreditNoteCuNo ?? existing?.creditNoteCuNo ?? '').trim(),
+        creditNoteQrUrl: (draft.etimsCreditNoteQrData ?? existing?.creditNoteQrUrl ?? '').trim(),
+        creditNoteAt: draft.etimsCreditNoteAt ?? existing?.creditNoteAt,
         updatedAt: DateTime.now().toUtc().toIso8601String(),
       );
     }
+
+    final cadenceLabel = isWeekly ? 'Weekly eTIMS' : 'Monthly eTIMS';
+    final canCreditNote = existing != null &&
+        existing.isFiscalized &&
+        (existing.invcNo ?? 0) > 0 &&
+        !existing.hasCreditNote;
 
     await KraTaxCenterScreen._showEtimsEditorSheet(
       context,
       vault: widget.vault,
       oscu: _oscu,
-      sheetTitle: 'Monthly eTIMS — ${group.clientName}',
-      sheetSubtitle:
-          '${group.invoices.length} deliveries · ${DateFormat('MMMM yyyy').format(DateTime.parse('$_selectedMonth-01'))}',
+      sheetTitle: '$cadenceLabel — ${group.clientName}',
+      sheetSubtitle: '${group.invoices.length} deliveries · ${group.periodLabel}',
       initialInvoice: consolidatedTemplate,
       resolvedBuyer: group.restaurant,
-      previewLabel: 'Preview Statement',
+      previewLabel: isWeekly ? 'Preview Weekly PDF' : 'Preview Statement',
+      canIssueCreditNote: canCreditNote,
       warningBanner: dailyFiscalizedCount > 0
-          ? 'Heads up: $dailyFiscalizedCount invoice(s) for ${group.clientName} already have Daily eTIMS issued. Issuing Monthly eTIMS for the same sales may double-report revenue to KRA.'
+          ? 'Heads up: $dailyFiscalizedCount invoice(s) for ${group.clientName} already have Daily eTIMS issued. Issuing $cadenceLabel for the same sales may double-report revenue to KRA.'
           : null,
+      onCreditNoteIssued: (origDraft, cnResult) async {
+        final nowIso = DateTime.now().toUtc().toIso8601String();
+        final taxSummary = KraTaxCalculator.computeInvoiceTaxSummary(
+          origDraft,
+          profile: profile,
+        );
+        final updatedRec = toMonthlyRecord(origDraft, taxSummary).copyWith(
+          creditNoteCuNo: cnResult.cuInvoiceNumber,
+          creditNoteQrUrl: cnResult.qrCodeUrl,
+          creditNoteAt: nowIso,
+          updatedAt: nowIso,
+        );
+        await widget.vault.saveMonthlyEtimsRecord(updatedRec);
+        _showSnack(
+          'Credit Note ${cnResult.cuInvoiceNumber} issued for ${group.clientName} (${group.periodLabel}).',
+        );
+      },
       onPreviewPdf: (draft, taxSummary) {
+        if (isWeekly) {
+          AppPrintHelper.openPreview(
+            context,
+            document: PrintableDocument(
+              title: 'Weekly eTIMS — ${group.clientName} (${group.periodLabel})',
+              filename:
+                  'Weekly_eTIMS_${group.clientName}_${_selectedMonth}_${group.weekCode ?? 'W1'}.pdf',
+              supportsThermalRoll: false,
+              buildPdf: (format) => InvoicePdfBuilder.buildPdfBytes(
+                invoice: draft,
+                restaurant: group.restaurant,
+                settings: widget.vault.settings,
+                pageFormat: format,
+              ),
+            ),
+          );
+          return;
+        }
         final rest = group.restaurant ??
             Restaurant(id: group.keyId, name: group.clientName);
         final stmt = ReportsViewModel(vault: widget.vault).buildStatement(
@@ -1806,7 +1916,7 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
           toMonthlyRecord(draft, taxSummary),
         );
         _showSnack(
-          'Saved consolidated monthly eTIMS QR for ${group.clientName}.',
+          'Saved $cadenceLabel QR for ${group.clientName} (${group.periodLabel}).',
         );
       },
     );
@@ -2317,7 +2427,8 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
               inv,
               widget.vault.restaurants,
             ).restaurant;
-            return rest?.etimsCadence != EtimsCadence.monthly;
+            return rest?.etimsCadence != EtimsCadence.monthly &&
+                rest?.etimsCadence != EtimsCadence.weekly;
           }).toList();
     final monthlyGroups = _buildMonthlyClientGroups(monthInvoices);
     final monthExpenses = widget.vault.expenses
@@ -2594,7 +2705,7 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
               ButtonSegment<bool>(
                 value: true,
                 icon: const Icon(Icons.apartment_outlined, size: 17),
-                label: Text('Monthly Hotel (${monthlyGroups.length})'),
+                label: Text('Weekly / Monthly (${monthlyGroups.length})'),
               ),
             ],
             selected: {_monthlyEtimsMode},
@@ -2656,64 +2767,214 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
               const Card(
                 child: Padding(
                   padding: EdgeInsets.all(16),
-                  child: Text('No monthly-billed hotels found for this month.'),
+                  child: Text('No weekly or monthly-billed hotels found for this month.'),
                 ),
               )
-            else
+            else ...[
+              Builder(
+                builder: (_) {
+                  final issuedCount = monthlyGroups
+                      .where((g) => g.existingEtims?.isFiscalized == true)
+                      .length;
+                  final cnCount = monthlyGroups
+                      .where((g) => g.existingEtims?.hasCreditNote == true)
+                      .length;
+                  final pendingCount = monthlyGroups.length - issuedCount;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.successSurface,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '$issuedCount eTIMS Issued',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.forestGreen,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.warningSurface,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '$pendingCount Pending',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.warning,
+                            ),
+                          ),
+                        ),
+                        if (cnCount > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.dangerSurface,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              '$cnCount Credit Note${cnCount == 1 ? '' : 's'}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.danger,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
               ...monthlyGroups.map((group) {
                 final rec = group.existingEtims;
-                final hasMonthlyQr = rec?.hasQr == true;
+                final isIssued = rec?.isFiscalized == true;
+                final hasCn = rec?.hasCreditNote == true;
                 final currentIds = group.invoices.map((i) => i.id).toList();
                 final isStale = rec != null &&
-                    rec.isFiscalized &&
+                    isIssued &&
+                    !hasCn &&
                     (!listEquals(rec.invoiceIds, currentIds) ||
                         (rec.totalAmount - group.totalSell).abs() > 1.0);
+
+                final statusBg = hasCn
+                    ? AppTheme.dangerSurface
+                    : (isStale
+                        ? AppTheme.warningSurface
+                        : (isIssued
+                            ? AppTheme.successSurface
+                            : AppTheme.warningSurface));
+                final statusFg = hasCn
+                    ? AppTheme.danger
+                    : (isStale
+                        ? AppTheme.warning
+                        : (isIssued
+                            ? AppTheme.forestGreen
+                            : AppTheme.warning));
+                final statusText = hasCn
+                    ? 'CREDIT NOTE'
+                    : (isStale
+                        ? 'UPDATED'
+                        : (isIssued ? 'eTIMS ISSUED' : 'NOT ISSUED'));
+
                 return Card(
                   margin: const EdgeInsets.only(bottom: 8),
                   child: ListTile(
                     key: Key('kra_monthly_${group.keyId}'),
                     onTap: () => _openMonthlyClientEtimsSheet(group),
-                    title: Text(
-                      group.clientName,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    title: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            group.clientName,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: group.isWeekly
+                                ? AppTheme.infoSurface
+                                : AppTheme.surfaceSage,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            group.isWeekly ? 'WEEKLY' : 'MONTHLY',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: group.isWeekly
+                                  ? AppTheme.info
+                                  : AppTheme.slateDark,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: statusBg,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            statusText,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: statusFg,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     subtitle: Text(
                       [
-                        '${group.invoices.length} invoices · KES ${_moneyFmt.format(group.totalSell)}',
-                        if (hasMonthlyQr && isStale)
-                          'Deliveries updated — review monthly eTIMS'
-                        else if (hasMonthlyQr)
-                          'Monthly QR Ready${rec!.cuInvoiceNumber.isNotEmpty ? ' · CU: ${rec.cuInvoiceNumber}' : ''}'
+                        '${group.periodLabel} · ${group.invoices.length} deliveries · KES ${_moneyFmt.format(group.totalSell)}',
+                        if (hasCn)
+                          'Reversed · CN: ${rec!.creditNoteCuNo}'
+                        else if (isIssued && isStale)
+                          'Deliveries changed — tap to review or issue Credit Note'
+                        else if (isIssued)
+                          'Issued${rec!.cuInvoiceNumber.isNotEmpty ? ' · CU: ${rec.cuInvoiceNumber}' : ''} · Tap for QR or Credit Note'
                         else
-                          'Tap to issue monthly eTIMS QR',
+                          'Tap to issue ${group.isWeekly ? 'weekly' : 'monthly'} eTIMS QR',
                       ].join('\n'),
                       style: TextStyle(
                         fontSize: 12,
-                        color: isStale
-                            ? AppTheme.warning
-                            : (hasMonthlyQr
-                                ? AppTheme.forestGreen
-                                : AppTheme.slateMuted),
-                        fontWeight: (hasMonthlyQr || isStale)
+                        color: hasCn
+                            ? AppTheme.danger
+                            : (isStale
+                                ? AppTheme.warning
+                                : (isIssued
+                                    ? AppTheme.forestGreen
+                                    : AppTheme.slateMuted)),
+                        fontWeight: (isIssued || isStale || hasCn)
                             ? FontWeight.w600
                             : FontWeight.normal,
                       ),
                     ),
                     trailing: Icon(
-                      isStale
-                          ? Icons.sync_problem_outlined
-                          : (hasMonthlyQr
-                              ? Icons.qr_code_2
-                              : Icons.summarize_outlined),
-                      color: isStale
-                          ? AppTheme.warning
-                          : (hasMonthlyQr
-                              ? AppTheme.forestGreen
-                              : AppTheme.slateMuted),
+                      hasCn
+                          ? Icons.assignment_return_outlined
+                          : (isStale
+                              ? Icons.sync_problem_outlined
+                              : (isIssued
+                                  ? Icons.verified_outlined
+                                  : Icons.summarize_outlined)),
+                      color: statusFg,
                     ),
                   ),
                 );
               }),
+            ],
           ],
 
           // 6. Monthly Purchases VAT (VAT-registered businesses only)
@@ -2799,6 +3060,8 @@ class _MonthlyClientGroup {
     required this.invoices,
     required this.totalSell,
     required this.existingEtims,
+    this.weekCode,
+    this.periodLabel = '',
   });
 
   final String keyId;
@@ -2807,4 +3070,8 @@ class _MonthlyClientGroup {
   final List<Invoice> invoices;
   final double totalSell;
   final MonthlyClientEtims? existingEtims;
+  final String? weekCode;
+  final String periodLabel;
+
+  bool get isWeekly => weekCode != null && weekCode!.isNotEmpty;
 }

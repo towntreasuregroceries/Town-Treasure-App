@@ -559,7 +559,7 @@ void main() {
         find.byKey(const Key('segmented_etims_cadence')),
         250,
       );
-      await tester.tap(find.textContaining('Monthly Hotel'));
+      await tester.tap(find.textContaining('Weekly / Monthly'));
       await tester.pumpAndSettle();
 
       final monthKey = DateTime.now().toIso8601String().substring(0, 7);
@@ -583,7 +583,7 @@ void main() {
       expect(savedMonthly, isNotNull);
       expect(savedMonthly!.cuInvoiceNumber, 'KRA-OSCU-2026');
       expect(savedMonthly.hasQr, isTrue);
-      expect(find.textContaining('Monthly QR Ready'), findsOneWidget);
+      expect(find.text('eTIMS ISSUED'), findsOneWidget);
 
       // 5. Consolidated Monthly Statement PDF renders cleanly with eTIMS QR attached
       final stmt = ReportsViewModel(vault: vault).buildStatement(

@@ -463,12 +463,17 @@ class DashboardViewModel extends ChangeNotifier {
     final paidCount = thisMonth.where((i) => i.status == 'paid').length;
 
     final pendingBills = nonDrafts
-        .where((i) => i.status == 'pending' || i.status == 'overdue')
+        .where(
+          (i) =>
+              i.status == 'pending' ||
+              i.status == 'partial' ||
+              i.status == 'overdue',
+        )
         .toList();
     final overdueCount =
         pendingBills.where((i) => i.status == 'overdue').length;
     final pendingAmount =
-        pendingBills.fold<double>(0, (sum, inv) => sum + inv.totalSell);
+        pendingBills.fold<double>(0, (sum, inv) => sum + inv.balanceDue);
 
     final recent = List<Invoice>.from(thisMonth)
       ..sort((a, b) {
@@ -484,10 +489,12 @@ class DashboardViewModel extends ChangeNotifier {
     for (final inv in thisMonth) {
       final clientName = restaurantDisplayName(inv);
       final cur = clientBuckets[clientName] ?? (rev: 0.0, unpaid: 0.0, count: 0);
-      final isUnpaid = inv.status == 'pending' || inv.status == 'overdue';
+      final isUnpaid = inv.status == 'pending' ||
+          inv.status == 'partial' ||
+          inv.status == 'overdue';
       clientBuckets[clientName] = (
         rev: cur.rev + inv.totalSell,
-        unpaid: cur.unpaid + (isUnpaid ? inv.totalSell : 0.0),
+        unpaid: cur.unpaid + (isUnpaid ? inv.balanceDue : 0.0),
         count: cur.count + 1,
       );
     }

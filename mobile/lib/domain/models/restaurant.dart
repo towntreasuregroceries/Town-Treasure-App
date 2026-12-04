@@ -39,6 +39,7 @@ class RestaurantResolution {
 enum EtimsCadence {
   none('none', 'Not Required'),
   daily('daily', 'Daily (Per Invoice)'),
+  weekly('weekly', 'Weekly (Consolidated)'),
   monthly('monthly', 'Monthly (Consolidated)');
 
   const EtimsCadence(this.code, this.label);

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../../data/repositories/vault_repository.dart';
@@ -12,6 +13,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_print_helper.dart';
 import '../../core/widgets/branded_pdf_viewer_screen.dart';
 import '../../core/widgets/print_options_sheet.dart';
+import '../../core/widgets/scoped_text_controllers.dart';
 import '../documents/document_ocr_converter.dart';
 import '../documents/document_ocr_import_sheet.dart';
 import '../documents/document_studio_screen.dart';
@@ -107,6 +109,221 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
       final res = await _vm.markAsPaid(inv.id);
       _showSnack(res.message, isWarning: !res.synced);
     }
+  }
+
+  Future<void> _openRecordPaymentSheet(Invoice inv) async {
+    final balance = inv.balanceDue;
+    if (balance <= 0.01) return;
+    var method = 'M-Pesa';
+    var selectedDate = DateTime.now();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppTheme.surfaceCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => ScopedTextControllers(
+        initialTexts: [
+          balance.toStringAsFixed(0),
+          '',
+          '',
+        ],
+        builder: (ctx, ctrls) {
+          final amountCtrl = ctrls[0];
+          final refCtrl = ctrls[1];
+          final notesCtrl = ctrls[2];
+          return StatefulBuilder(
+            builder: (ctx, setSheetState) {
+              final dateStr = DateFormat('yyyy-MM-dd').format(selectedDate);
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  18,
+                  20,
+                  math.max(
+                        MediaQuery.viewInsetsOf(ctx).bottom,
+                        math.max(
+                          MediaQuery.viewPaddingOf(ctx).bottom,
+                          MediaQuery.paddingOf(ctx).bottom,
+                        ),
+                      ) +
+                      22,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Record Payment — ${inv.number}',
+                        style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceSage,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Total: KES ${InvoiceFormatters.formatMoney(inv.totalSell)}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            Text(
+                              'Paid: KES ${InvoiceFormatters.formatMoney(inv.effectivePaidAmount)}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.forestGreen,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              'Bal: KES ${InvoiceFormatters.formatMoney(balance)}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.danger,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          ActionChip(
+                            label: const Text('Half (50%)'),
+                            onPressed: () {
+                              amountCtrl.text = (balance / 2).round().toString();
+                            },
+                          ),
+                          ActionChip(
+                            label: const Text('Full Balance'),
+                            onPressed: () {
+                              amountCtrl.text = balance.toStringAsFixed(0);
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              key: const Key('field_partial_payment_amount'),
+                              controller: amountCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              decoration: const InputDecoration(
+                                labelText: 'Amount Received (KES)',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 15,
+                                  horizontal: 10,
+                                ),
+                              ),
+                              onPressed: () async {
+                                final picked = await showDatePicker(
+                                  context: ctx,
+                                  initialDate: selectedDate,
+                                  firstDate: DateTime(2024, 1, 1),
+                                  lastDate: DateTime(2030, 12, 31),
+                                );
+                                if (picked != null) {
+                                  setSheetState(() => selectedDate = picked);
+                                }
+                              },
+                              icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                              label: Text(
+                                DateFormat('dd MMM yyyy').format(selectedDate),
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final m in const ['M-Pesa', 'Bank / EFT', 'Cheque', 'Cash'])
+                            ChoiceChip(
+                              label: Text(m),
+                              selected: method == m,
+                              onSelected: (_) => setSheetState(() => method = m),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        key: const Key('field_partial_payment_ref'),
+                        controller: refCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'M-Pesa / Bank / Cheque Ref (Optional)',
+                          hintText: 'e.g. SK42ABCD89',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: notesCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Notes (Optional)',
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        key: const Key('btn_confirm_partial_payment'),
+                        onPressed: () async {
+                          final amt =
+                              double.tryParse(amountCtrl.text.trim()) ?? 0;
+                          if (amt <= 0) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              const SnackBar(
+                                content: Text('Enter a valid amount in KES'),
+                              ),
+                            );
+                            return;
+                          }
+                          final res = await _vm.recordPartialPayment(
+                            invoiceId: inv.id,
+                            amount: amt,
+                            date: dateStr,
+                            method: method,
+                            reference: refCtrl.text,
+                            notes: notesCtrl.text,
+                          );
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          _showSnack(res.message, isWarning: !res.synced);
+                        },
+                        icon: const Icon(Icons.payments_outlined),
+                        label: const Text('Save Payment'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
   }
 
   PrintableDocument _buildPrintableDoc(
@@ -480,8 +697,21 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                         : Icons.check_circle_outline,
                     size: 18,
                   ),
-                  label: Text(inv.isPaid ? 'Mark as Unpaid' : 'Mark as Paid'),
+                  label: Text(
+                    inv.isPaid
+                        ? 'Mark as Unpaid'
+                        : (inv.isPartiallyPaid
+                            ? 'Clear Balance'
+                            : 'Mark as Paid'),
+                  ),
                 ),
+                if (!inv.isPaid && !inv.isDraft)
+                  FilledButton.tonalIcon(
+                    key: const Key('btn_record_partial_payment'),
+                    onPressed: () => _openRecordPaymentSheet(inv),
+                    icon: const Icon(Icons.payments_outlined, size: 18),
+                    label: const Text('Part Pay'),
+                  ),
                 OutlinedButton.icon(
                   key: const Key('btn_view_invoice_pdf'),
                   onPressed: _pdfBusy ? null : () => _handleViewPdf(inv, rest),
@@ -522,6 +752,127 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
           body: ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              if (inv.isPartiallyPaid || inv.payments.isNotEmpty)
+                Card(
+                  key: const Key('card_invoice_partial_payments'),
+                  margin: const EdgeInsets.only(bottom: 12),
+                  color: inv.isPaid
+                      ? AppTheme.successSurface
+                      : AppTheme.infoSurface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: (inv.isPaid ? AppTheme.forestGreen : AppTheme.info)
+                          .withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              inv.isPaid
+                                  ? Icons.verified_outlined
+                                  : Icons.pie_chart_outline,
+                              color: inv.isPaid
+                                  ? AppTheme.forestGreen
+                                  : AppTheme.info,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                inv.isPaid
+                                    ? 'Paid in Full (${inv.payments.length} instalment${inv.payments.length == 1 ? '' : 's'})'
+                                    : 'Partially Paid — Balance KES ${InvoiceFormatters.formatMoney(inv.balanceDue)}',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                  color: inv.isPaid
+                                      ? AppTheme.forestGreenDeep
+                                      : AppTheme.info,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        LinearProgressIndicator(
+                          value: inv.totalSell > 0
+                              ? (inv.effectivePaidAmount / inv.totalSell)
+                                  .clamp(0.0, 1.0)
+                              : 0.0,
+                          backgroundColor: Colors.white.withValues(alpha: 0.7),
+                          color: inv.isPaid
+                              ? AppTheme.forestGreen
+                              : AppTheme.info,
+                          minHeight: 6,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Paid: KES ${InvoiceFormatters.formatMoney(inv.effectivePaidAmount)} of KES ${InvoiceFormatters.formatMoney(inv.totalSell)}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.slateInk,
+                          ),
+                        ),
+                        if (inv.payments.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          const Divider(height: 1),
+                          for (final p in inv.payments)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${p.date} · KES ${InvoiceFormatters.formatMoney(p.amount)}${p.method.isNotEmpty ? ' · ${p.method}' : ''}${p.reference.isNotEmpty ? ' (${p.reference})' : ''}',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: AppTheme.slateInk,
+                                      ),
+                                    ),
+                                  ),
+                                  InkWell(
+                                    onTap: () async {
+                                      final res =
+                                          await _vm.undoPartialPayment(
+                                        invoiceId: inv.id,
+                                        paymentId: p.id,
+                                      );
+                                      _showSnack(
+                                        res.message,
+                                        isWarning: !res.synced,
+                                      );
+                                    },
+                                    child: const Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      child: Text(
+                                        'Undo',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.danger,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
               if (inv.isFiscalized)
                 Card(
                   margin: const EdgeInsets.only(bottom: 12),

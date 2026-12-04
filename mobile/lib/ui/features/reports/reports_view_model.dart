@@ -839,11 +839,9 @@ class ReportsViewModel extends ChangeNotifier {
     final totalBuy = invs.fold<double>(0, (s, i) => s + i.totalBuy);
     final totalProfit = invs.fold<double>(0, (s, i) => s + i.profit);
     final paidTotal = invs
-        .where((i) => i.isPaid)
-        .fold<double>(0, (s, i) => s + i.totalSell);
+        .fold<double>(0, (s, i) => s + i.effectivePaidAmount);
     final pendingTotal = invs
-        .where((i) => !i.isPaid)
-        .fold<double>(0, (s, i) => s + i.totalSell);
+        .fold<double>(0, (s, i) => s + i.balanceDue);
 
     final isGeneral = type == 'general';
     var filteredExpenses = <Expense>[];
@@ -1480,8 +1478,7 @@ class ReportsViewModel extends ChangeNotifier {
         )
         .toList();
     final priorPaidTotal = priorInvoices
-        .where((i) => i.isPaid)
-        .fold<double>(0, (s, i) => s + i.totalSell);
+        .fold<double>(0, (s, i) => s + i.effectivePaidAmount);
     final priorInvoicedTotal =
         priorInvoices.fold<double>(0, (s, i) => s + i.totalSell);
     final openingBalance = priorInvoicedTotal - priorPaidTotal;
@@ -1502,8 +1499,7 @@ class ReportsViewModel extends ChangeNotifier {
     final monthInvoicedTotal =
         monthInvoices.fold<double>(0, (s, i) => s + i.totalSell);
     final monthPaidTotal = monthInvoices
-        .where((i) => i.isPaid)
-        .fold<double>(0, (s, i) => s + i.totalSell);
+        .fold<double>(0, (s, i) => s + i.effectivePaidAmount);
 
     var runningBalance = openingBalance;
     final transactions = <StatementTransaction>[];
@@ -1520,15 +1516,37 @@ class ReportsViewModel extends ChangeNotifier {
           type: 'invoice',
         ),
       );
-      if (inv.isPaid) {
-        runningBalance -= inv.totalSell;
+      if (inv.payments.isNotEmpty) {
+        for (final p in inv.payments) {
+          runningBalance -= p.amount;
+          final refLabel = [
+            if (p.method.isNotEmpty) p.method,
+            if (p.reference.isNotEmpty) p.reference,
+          ].join(' ');
+          transactions.add(
+            StatementTransaction(
+              date: p.date.isNotEmpty ? p.date : inv.date,
+              desc:
+                  'Payment — ${inv.number}${refLabel.isNotEmpty ? ' ($refLabel)' : ''}',
+              itemsLabel: inv.isPartiallyPaid ? 'Partial' : '',
+              debit: 0,
+              credit: p.amount,
+              balance: runningBalance,
+              type: 'payment',
+            ),
+          );
+        }
+      } else if (inv.effectivePaidAmount > 0.01) {
+        runningBalance -= inv.effectivePaidAmount;
         transactions.add(
           StatementTransaction(
-            date: inv.date,
-            desc: 'Payment — ${inv.number}',
+            date: inv.paidDate ?? inv.date,
+            desc: inv.isPaid
+                ? 'Payment — ${inv.number}'
+                : 'Partial Payment — ${inv.number}',
             itemsLabel: '',
             debit: 0,
-            credit: inv.totalSell,
+            credit: inv.effectivePaidAmount,
             balance: runningBalance,
             type: 'payment',
           ),
@@ -1539,7 +1557,7 @@ class ReportsViewModel extends ChangeNotifier {
 
     final unpaidInvoices = allInvoices.where(
       (i) =>
-          !i.isPaid &&
+          i.balanceDue > 0.01 &&
           AppHelpers.appDateKey(i.date).compareTo(endKey) <= 0,
     );
     final refNow = clockNow ?? DateTime.now();
@@ -1552,14 +1570,15 @@ class ReportsViewModel extends ChangeNotifier {
       final invDate = AppHelpers.parseAppDate(inv.date);
       if (invDate == null) continue;
       final daysDiff = now.difference(invDate).inDays;
+      final dueAmt = inv.balanceDue;
       if (daysDiff <= 30) {
-        current += inv.totalSell;
+        current += dueAmt;
       } else if (daysDiff <= 60) {
-        days30 += inv.totalSell;
+        days30 += dueAmt;
       } else if (daysDiff <= 90) {
-        days60 += inv.totalSell;
+        days60 += dueAmt;
       } else {
-        days90 += inv.totalSell;
+        days90 += dueAmt;
       }
     }
 

@@ -14,17 +14,18 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u6';
+  static const String updateId = '1.2.19-u7';
 
-  static const String versionLabel = 'v1.2.19 · Update #6';
-  static const String releaseDate = '3 Dec 2026';
-  static const String headline = 'Daily Casual Labourers & Old Web App Recovery';
+  static const String versionLabel = 'v1.2.19 · Update #7';
+  static const String releaseDate = '4 Dec 2026';
+  static const String headline = 'Partial Payments, Weekly eTIMS & Monthly Credit Notes';
 
   static const List<String> highlights = [
-    'NEW: Casual / Daily Labourers in Staff & Payroll — add daily-rate workers alongside monthly staff, pay ½, 1, 2, or 3 days in 1 tap, track daily payout history, and auto-log into Expenses & P&L.',
-    'NEW: "Check & Merge Old Web App Data" under More & Tools — safely recovers any missing invoices from the old Web App without duplicating OCR-scanned invoices.',
-    'Fill, Sign & Stamp PDF with Town Treasure\'s custom curved oval rubber stamp, red date & quick-fill chips.',
-    'Live KRA PIN verification fix, Non-VAT (Tax Code D), Company PIN guard & password-locked KRA Setup.',
+    'NEW: Partial Invoice Payments ("Part Pay") — record M-Pesa/Bank/Cheque instalments, see live Paid vs Remaining Balance across Invoices, Dashboard & Monthly Statements, with 1-tap Undo.',
+    'NEW: Weekly eTIMS Cadence (None / Daily / Weekly / Monthly) — hotels billed weekly auto-group into Week 1–Week 5 periods inside KRA & eTIMS Tax.',
+    'NEW: Clear "eTIMS ISSUED" / "NOT ISSUED" / "CREDIT NOTE" badges on every Monthly & Weekly hotel card AND on Monthly Statements so you know immediately if eTIMS was issued.',
+    'NEW: Issue Official KRA Credit Notes (and view Credit Note PDF with QR) directly on Monthly & Weekly consolidated eTIMS invoices!',
+    'UPGRADED: Variable daily pay for Casual Labourers — leave daily rate blank or change the amount freely each day based on work done, with quick KES chips.',
   ];
 
   static Future<bool> hasUnseenUpdate(LocalStorageService storage) async {

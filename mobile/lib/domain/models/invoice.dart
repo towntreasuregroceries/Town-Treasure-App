@@ -1,6 +1,51 @@
 import 'app_helpers.dart';
 import 'invoice_line_item.dart';
 
+/// Single instalment/partial payment received against an [Invoice].
+class InvoicePayment {
+  const InvoicePayment({
+    required this.id,
+    required this.amount,
+    required this.date,
+    this.method = '',
+    this.reference = '',
+    this.notes = '',
+    this.createdAt,
+  });
+
+  final String id;
+  final double amount;
+  final String date;
+  final String method;
+  final String reference;
+  final String notes;
+  final String? createdAt;
+
+  factory InvoicePayment.fromJson(Map<String, dynamic> json) {
+    return InvoicePayment(
+      id: (json['id'] ?? '').toString(),
+      amount: AppHelpers.parseDouble(json['amount']),
+      date: (json['date'] ?? '').toString(),
+      method: (json['method'] ?? '').toString(),
+      reference: (json['reference'] ?? '').toString(),
+      notes: (json['notes'] ?? '').toString(),
+      createdAt: json['createdAt']?.toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'amount': amount,
+      'date': date,
+      if (method.trim().isNotEmpty) 'method': method.trim(),
+      if (reference.trim().isNotEmpty) 'reference': reference.trim(),
+      if (notes.trim().isNotEmpty) 'notes': notes.trim(),
+      if (createdAt != null) 'createdAt': createdAt,
+    };
+  }
+}
+
 /// Invoice entity matching `invoices` and `deletedInvoices` in `data.js` & `invoices.js`.
 class Invoice {
   const Invoice({
@@ -20,6 +65,8 @@ class Invoice {
     this.notes = '',
     this.status = 'pending',
     this.paidDate,
+    this.paidAmount = 0,
+    this.payments = const [],
     this.deletedAt,
     this.originalStatus,
     this.createdAt,
@@ -59,6 +106,8 @@ class Invoice {
   final String notes;
   final String status;
   final String? paidDate;
+  final double paidAmount;
+  final List<InvoicePayment> payments;
   final String? deletedAt;
   final String? originalStatus;
   final String? createdAt;
@@ -83,6 +132,28 @@ class Invoice {
 
   bool get isDraft => status == 'draft';
   bool get isPaid => status == 'paid';
+
+  /// Effective cumulative amount paid against this invoice (in KES).
+  double get effectivePaidAmount {
+    if (isPaid) return totalSell;
+    if (payments.isNotEmpty) {
+      final sum = payments.fold<double>(0.0, (s, p) => s + p.amount);
+      return sum.clamp(0.0, totalSell > 0 ? totalSell : sum);
+    }
+    return paidAmount.clamp(0.0, totalSell > 0 ? totalSell : paidAmount);
+  }
+
+  /// Remaining unpaid balance (in KES). Always `0` when [isPaid].
+  double get balanceDue {
+    if (isPaid) return 0.0;
+    final rem = totalSell - effectivePaidAmount;
+    return rem <= 0.01 ? 0.0 : rem;
+  }
+
+  /// `true` when at least one partial payment has been recorded but a balance remains.
+  bool get isPartiallyPaid =>
+      !isPaid && !isDraft && effectivePaidAmount > 0.01 && balanceDue > 0.01;
+
   bool get isFiscalized =>
       (cuInvoiceNumber ?? '').trim().isNotEmpty ||
       (etimsQrData ?? '').trim().isNotEmpty;
@@ -123,6 +194,19 @@ class Invoice {
         ? AppHelpers.parseDouble(json['profit'])
         : (totalSell - totalBuy - deliveryCost - otherCost);
 
+    final rawPayments = json['payments'];
+    final payments = rawPayments is List
+        ? rawPayments
+            .whereType<Map>()
+            .map((e) => InvoicePayment.fromJson(Map<String, dynamic>.from(e)))
+            .where((p) => p.amount > 0)
+            .toList()
+        : <InvoicePayment>[];
+    final parsedPaidAmount = AppHelpers.parseDouble(json['paidAmount']);
+    final effectivePaidInit = parsedPaidAmount > 0
+        ? parsedPaidAmount
+        : payments.fold<double>(0.0, (s, p) => s + p.amount);
+
     return Invoice(
       id: (json['id'] ?? '').toString(),
       sourceSubmissionId: json['sourceSubmissionId']?.toString(),
@@ -140,6 +224,8 @@ class Invoice {
       notes: (json['notes'] ?? '').toString(),
       status: (json['status'] ?? 'pending').toString(),
       paidDate: json['paidDate']?.toString(),
+      paidAmount: effectivePaidInit,
+      payments: payments,
       deletedAt: json['deletedAt']?.toString(),
       originalStatus: json['originalStatus']?.toString(),
       createdAt: json['createdAt']?.toString(),
@@ -182,6 +268,9 @@ class Invoice {
       'notes': notes,
       'status': status,
       if (paidDate != null) 'paidDate': paidDate,
+      if (paidAmount > 0) 'paidAmount': paidAmount,
+      if (payments.isNotEmpty)
+        'payments': payments.map((p) => p.toJson()).toList(),
       if (deletedAt != null) 'deletedAt': deletedAt,
       if (originalStatus != null) 'originalStatus': originalStatus,
       if (createdAt != null) 'createdAt': createdAt,
@@ -238,6 +327,8 @@ class Invoice {
     String? status,
     String? paidDate,
     bool clearPaidDate = false,
+    double? paidAmount,
+    List<InvoicePayment>? payments,
     String? deletedAt,
     bool clearDeletedAt = false,
     String? originalStatus,
@@ -281,6 +372,8 @@ class Invoice {
       notes: notes ?? this.notes,
       status: status ?? this.status,
       paidDate: clearPaidDate ? null : (paidDate ?? this.paidDate),
+      paidAmount: paidAmount ?? this.paidAmount,
+      payments: payments ?? this.payments,
       deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
       originalStatus:
           clearOriginalStatus ? null : (originalStatus ?? this.originalStatus),

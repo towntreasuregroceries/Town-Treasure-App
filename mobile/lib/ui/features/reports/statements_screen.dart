@@ -355,6 +355,11 @@ class _StatementsScreenState extends State<StatementsScreen> {
                 )
               else
                 for (final stmt in statements) ...[
+                  _StatementEtimsStatusBanner(
+                    statement: stmt,
+                    settings: _vm.settings,
+                  ),
+                  const SizedBox(height: 8),
                   _StatementPreviewCard(statement: stmt),
                   const SizedBox(height: 14),
                 ],
@@ -362,6 +367,108 @@ class _StatementsScreenState extends State<StatementsScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+class _StatementEtimsStatusBanner extends StatelessWidget {
+  const _StatementEtimsStatusBanner({
+    required this.statement,
+    required this.settings,
+  });
+
+  final ClientStatementData statement;
+  final VaultSettings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final consolidated = settings.findConsolidatedEtimsForMonth(
+      statement.month,
+      statement.restaurant,
+      fallbackName: statement.restaurant.name,
+    );
+    final issued = consolidated.where((r) => r.isFiscalized).toList();
+    final creditNotes = consolidated.where((r) => r.hasCreditNote).toList();
+    final isWeekly = statement.restaurant.etimsCadence == EtimsCadence.weekly ||
+        consolidated.any((r) => r.isWeekly);
+
+    final Color bg;
+    final Color fg;
+    final IconData icon;
+    final String headline;
+    final String subline;
+
+    if (creditNotes.isNotEmpty && issued.length == creditNotes.length) {
+      bg = AppTheme.dangerSurface;
+      fg = AppTheme.danger;
+      icon = Icons.assignment_return_outlined;
+      headline = 'eTIMS Credit Note Issued (${statement.monthName})';
+      subline = creditNotes
+          .map((c) => '${c.periodLabel.isNotEmpty ? '${c.periodLabel}: ' : ''}CN ${c.creditNoteCuNo}')
+          .join(' · ');
+    } else if (issued.isNotEmpty) {
+      bg = AppTheme.successSurface;
+      fg = AppTheme.forestGreen;
+      icon = Icons.verified_outlined;
+      headline = isWeekly
+          ? 'Weekly eTIMS Issued (${issued.length} period${issued.length == 1 ? '' : 's'})'
+          : 'Monthly eTIMS Issued (${statement.monthName})';
+      subline = issued
+          .map((r) {
+            final prefix = r.periodLabel.isNotEmpty ? '${r.periodLabel}: ' : '';
+            final cu = r.cuInvoiceNumber.isNotEmpty ? 'CU ${r.cuInvoiceNumber}' : 'QR Ready';
+            final cn = r.hasCreditNote ? ' (CN: ${r.creditNoteCuNo})' : '';
+            return '$prefix$cu$cn';
+          })
+          .join(' · ');
+    } else {
+      bg = AppTheme.warningSurface;
+      fg = AppTheme.warning;
+      icon = Icons.pending_actions_outlined;
+      headline = isWeekly
+          ? 'Weekly eTIMS Not Yet Issued (${statement.monthName})'
+          : 'Monthly eTIMS Not Yet Issued (${statement.monthName})';
+      subline = 'Open KRA & eTIMS Tax -> Weekly / Monthly to issue official KRA QR.';
+    }
+
+    return Container(
+      key: Key('statement_etims_status_${statement.restaurant.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: fg.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: fg, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  headline,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: fg,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subline,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppTheme.slateInk,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

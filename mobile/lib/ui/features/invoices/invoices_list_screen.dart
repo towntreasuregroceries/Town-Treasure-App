@@ -555,6 +555,12 @@ class _InvoicesListScreenState extends State<InvoicesListScreen> {
                           ),
                           const SizedBox(width: 8),
                           _StatusChip(
+                            label: 'Partial',
+                            selected: _vm.filterStatus == 'partial',
+                            onSelected: () => _vm.setFilterStatus('partial'),
+                          ),
+                          const SizedBox(width: 8),
+                          _StatusChip(
                             label: 'Paid',
                             selected: _vm.filterStatus == 'paid',
                             onSelected: () => _vm.setFilterStatus('paid'),
@@ -825,14 +831,19 @@ class _InvoiceListCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isPaid = invoice.status == 'paid';
+    final isPartial = invoice.isPartiallyPaid || invoice.status == 'partial';
     final selectable = !isPaid;
     final isOverdue = invoice.status == 'overdue';
     final badgeBg = isPaid
         ? AppTheme.successSurface
-        : (isOverdue ? AppTheme.dangerSurface : AppTheme.warningSurface);
+        : (isPartial
+            ? AppTheme.infoSurface
+            : (isOverdue ? AppTheme.dangerSurface : AppTheme.warningSurface));
     final badgeFg = isPaid
         ? AppTheme.forestGreen
-        : (isOverdue ? AppTheme.danger : AppTheme.warning);
+        : (isPartial
+            ? AppTheme.info
+            : (isOverdue ? AppTheme.danger : AppTheme.warning));
 
     return Opacity(
       opacity: (selectionMode && isPaid) ? 0.58 : 1.0,
@@ -960,7 +971,7 @@ class _InvoiceListCard extends StatelessWidget {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
-                      invoice.status.toUpperCase(),
+                      isPartial ? 'PARTIAL' : invoice.status.toUpperCase(),
                       style: TextStyle(
                         color: badgeFg,
                         fontSize: 11,
@@ -970,6 +981,17 @@ class _InvoiceListCard extends StatelessWidget {
                   ),
                 ],
               ),
+              if (isPartial) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Paid KES ${InvoiceFormatters.formatMoney(invoice.effectivePaidAmount)} · Bal KES ${InvoiceFormatters.formatMoney(invoice.balanceDue)}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.info,
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
