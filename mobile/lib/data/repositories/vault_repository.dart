@@ -1103,6 +1103,11 @@ class VaultRepository extends ChangeNotifier {
 
   Future<bool> loadFromSupabase() async {
     _remoteRevision = null;
+    final startedSyncIndicator = !_isSyncing;
+    if (startedSyncIndicator) {
+      _isSyncing = true;
+      notifyListeners();
+    }
 
     final localDeletedRestaurantIds = _deletedRestaurantIds.toSet();
     final localRestaurants = List<Restaurant>.from(_restaurants);
@@ -1195,6 +1200,11 @@ class VaultRepository extends ChangeNotifier {
       );
       notifyListeners();
       return false;
+    } finally {
+      if (startedSyncIndicator) {
+        _isSyncing = false;
+        notifyListeners();
+      }
     }
   }
 

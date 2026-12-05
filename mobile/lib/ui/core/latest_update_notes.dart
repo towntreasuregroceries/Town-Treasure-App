@@ -14,16 +14,16 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u10';
+  static const String updateId = '1.2.19-u11';
 
-  static const String versionLabel = 'v1.2.19 · Update #10';
+  static const String versionLabel = 'v1.2.19 · Update #11';
   static const String releaseDate = '5 Dec 2026';
-  static const String headline = 'Live Dashboard Loading Animations & Navigation Bar Clearance';
+  static const String headline = 'Instant Dashboard Loading Shimmer & Faster Cloud Hydration';
 
   static const List<String> highlights = [
-    'FIXED: Dashboard no longer flashes KES 0.00 before your encrypted metrics finish loading — every KPI card, chart, and list now displays a smooth shimmer loading animation while hydrating.',
-    'FIXED: Bottom buttons, modal sheet actions, and list footers now clear the phone navigation bar cleanly across Dashboard, KRA Tax Center, Print Center, PDF Form Filler, Statements, Clerks, Expenses & Lists.',
-    'INCLUDED: Silky-smooth Restaurants list & app-wide lazy loading across all major lists.',
+    'FIXED: Dashboard now ALWAYS runs smooth animated shimmer skeletons inside every metric card (Revenue, Receivables, Operating Costs, KRA eTIMS, Cashflow & Recent Invoices) while syncing—even when client lists are already cached locally—so it never confuses you with KES 0.00 before real metrics load.',
+    'FASTER STARTUP: Cloud vault hydration now runs first during Dashboard startup before secondary notification & background checks, bringing your live numbers onto the screen faster.',
+    'FIXED: Top-right sync spinner now visibly animates during initial cloud vault download as well as manual refresh.',
   ];
 
   static Future<bool> hasUnseenUpdate(LocalStorageService storage) async {

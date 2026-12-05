@@ -34,9 +34,9 @@ class _SlowRemoteSupabase extends FakeSupabaseGateway {
   final Completer<void> vaultFetchGate = Completer<void>();
 
   @override
-  Future<RemoteVaultRow?> readVaultRow(String userId) async {
+  Future<int?> readVaultRevision(String userId) async {
     await vaultFetchGate.future;
-    return super.readVaultRow(userId);
+    return super.readVaultRevision(userId);
   }
 }
 
@@ -80,6 +80,26 @@ void main() {
           vault.dispose();
         });
 
+        // Seed E2EE key so loadFromSupabase() actually calls readVaultRow()
+        await storage.setE2eKey(const {
+          'kty': 'oct',
+          'k': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+          'alg': 'A256GCM',
+        });
+
+        // Pre-seed cached restaurants (the real-device bug case where restaurants
+        // were already cached locally while invoices were still loading from cloud!)
+        await vault.setRestaurants(
+          const [
+            Restaurant(
+              id: 'r1',
+              name: 'Villa Rosa Kempinski',
+              kraPin: 'P051111111Z',
+            ),
+          ],
+          sync: false,
+        );
+
         await tester.pumpWidget(
           MaterialApp(
             home: DashboardScreen(
@@ -91,11 +111,12 @@ void main() {
         // Pump a short frame while remote hydration is still in flight
         await tester.pump(const Duration(milliseconds: 120));
 
-        // Active shimmer animations must appear — NEVER alarming KES 0.00!
+        // Active shimmer animations MUST appear even with cached restaurants — NEVER KES 0.00!
         expect(find.byKey(const Key('dashboard_hero_loading_badge')), findsOneWidget);
         expect(find.byKey(const Key('dashboard_hero_revenue_shimmer')), findsOneWidget);
         expect(find.byKey(const Key('dashboard_pulse_receivables_shimmer')), findsOneWidget);
         expect(find.text('KES 0.00'), findsNothing);
+        expect(vm.isSyncing, isTrue);
 
         // Now complete vault load with real invoice data
         final today = DateTime.now().toIso8601String().substring(0, 10);

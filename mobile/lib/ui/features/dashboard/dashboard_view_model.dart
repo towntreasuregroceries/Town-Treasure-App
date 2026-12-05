@@ -151,6 +151,7 @@ class DashboardViewModel extends ChangeNotifier {
   }
 
   bool _isLoading = false;
+  bool _hasCompletedInitialLoad = false;
   bool _isSyncing = false;
   bool _isExporting = false;
   bool _overdueNotificationsEnabled = false;
@@ -171,25 +172,34 @@ class DashboardViewModel extends ChangeNotifier {
   bool _needsVaultKeyUnlock = false;
 
   bool get isLoading => _isLoading;
+  bool get hasCompletedInitialLoad => _hasCompletedInitialLoad;
   bool get needsVaultKeyUnlock => _needsVaultKeyUnlock;
   bool get isSyncing => _isSyncing || _vault.isSyncing;
   bool get isExporting => _isExporting;
 
-  /// True while the Dashboard is actively loading/syncing initial vault data
-  /// and no local records have arrived yet. Keeps metric containers showing an
-  /// active shimmer animation instead of alarming `KES 0.00` placeholders.
+  bool get _hasNoVisibleMetrics {
+    final m = metrics;
+    return m.thisMonthRevenue == 0 &&
+        m.thisMonthProfit == 0 &&
+        m.pendingBillsAmount == 0 &&
+        m.thisMonthExpenses == 0 &&
+        m.thisMonthInvoiceCount == 0 &&
+        m.recentInvoices.isEmpty &&
+        m.monthlyTrend.every((p) => p.revenue == 0 && p.netProfit == 0);
+  }
+
+  /// True while the Dashboard is actively hydrating or syncing and doesn't yet
+  /// have real non-zero business metrics ready — guarantees an active shimmer
+  /// loading animation inside every metric container instead of confusing
+  /// `KES 0.00` placeholders (even when restaurants/settings are cached locally).
   bool get isMetricsLoading =>
-      (_isLoading || _isSyncing || _vault.isSyncing) &&
-      _vault.invoices.isEmpty &&
-      _vault.restaurants.isEmpty &&
-      _vault.expenses.isEmpty;
+      (_isLoading && (!_hasCompletedInitialLoad || _hasNoVisibleMetrics)) ||
+      ((_isSyncing || _vault.isSyncing) && _hasNoVisibleMetrics);
 
   /// Marks initial load pending synchronously before Frame 1 builds so the
   /// Dashboard never flashes `KES 0.00` before `initialize()` starts.
   void markInitialLoadPending() {
-    if (_vault.invoices.isEmpty &&
-        _vault.restaurants.isEmpty &&
-        _vault.expenses.isEmpty) {
+    if (!_hasCompletedInitialLoad || _hasNoVisibleMetrics) {
       _isLoading = true;
     }
   }
@@ -608,10 +618,28 @@ class DashboardViewModel extends ChangeNotifier {
     notifyListeners();
 
     _userEmail = await _auth.getUserEmail();
-    _canUseBiometrics = await _auth.canUseBiometrics();
-    _biometricEnabled = await _auth.isBiometricEnabled();
     _hideBalances = (await _storage?.getRaw(keyHideDashboardBalances)) == 'true';
     _needsVaultKeyUnlock = await _vault.needsE2eKeyUnlock();
+
+    if (_vault.invoices.isEmpty) {
+      try {
+        await _vault.loadFromLocalCache();
+      } catch (_) {}
+    }
+
+    if (syncRemote) {
+      await _vault.loadFromSupabase();
+    }
+
+    // Metrics are now hydrated from local + cloud vault — reveal real numbers
+    // immediately without waiting behind secondary preferences/alerts setup.
+    _hasCompletedInitialLoad = true;
+    _isLoading = false;
+    _invalidateComputedCaches();
+    notifyListeners();
+
+    _canUseBiometrics = await _auth.canUseBiometrics();
+    _biometricEnabled = await _auth.isBiometricEnabled();
 
     // Ensure background WorkManager carries the user's exact manifest URL
     // (including dev-update.json for the developer preview account).
@@ -634,17 +662,6 @@ class DashboardViewModel extends ChangeNotifier {
       } catch (_) {}
     }
 
-    if (_vault.invoices.isEmpty &&
-        _vault.restaurants.isEmpty &&
-        _vault.expenses.isEmpty) {
-      try {
-        await _vault.loadFromLocalCache();
-      } catch (_) {}
-    }
-
-    if (syncRemote) {
-      await _vault.loadFromSupabase();
-    }
     await _staging.getPendingSubmissions();
 
     await _maybeNotifyPendingBills();
@@ -655,7 +672,7 @@ class DashboardViewModel extends ChangeNotifier {
       unawaited(runSilentUpdateCheck());
     }
 
-    _isLoading = false;
+    _invalidateComputedCaches();
     notifyListeners();
   }
 
