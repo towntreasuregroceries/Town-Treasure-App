@@ -85,6 +85,14 @@ class Restaurant {
   static final RegExp _genericWordsPattern = RegExp(
     r'\b(the|hotel|hotels|restaurant|restaurants|suites|resort|club|inn|lodge|limited|ltd)\b',
   );
+  static final RegExp _nonAlnumPattern = RegExp(r'[^a-z0-9]');
+  static final RegExp _alnumTokenPattern = RegExp(r'[a-z0-9]+');
+  static final RegExp _whitespacePattern = RegExp(r'\s+');
+  static final RegExp _nonDigitPattern = RegExp(r'\D');
+  static final RegExp _placeholderTokenPattern = RegExp(
+    r'^(?:n/?a|none|null|undefined|-+)$',
+    caseSensitive: false,
+  );
   static final RegExp _internalContactPlaceholderPattern = RegExp(
     r'^(?:added\s+(?:from|via|by)\s+clerk(?:\s+approval)?|from\s+clerk(?:\s+approval)?|clerk\s+approval|submitted\s+by\s+clerk.*|auto[\s\-]?(?:created|added).*|created\s+(?:from|via|by)\s+clerk.*|system\s+generated.*|generated\s+in\s+branded.*|imported\s+from.*|n/?a|none|null|undefined|-+)$',
     caseSensitive: false,
@@ -110,7 +118,7 @@ class Restaurant {
   /// Returns `true` when [rawPhone] resolves to Town Treasure Limited's own
   /// supplier phone (`0708 567 696` / `+254 708 567 696`).
   static bool isOwnCompanyPhone(String? rawPhone) {
-    final digits = (rawPhone ?? '').replaceAll(RegExp(r'\D'), '');
+    final digits = (rawPhone ?? '').replaceAll(_nonDigitPattern, '');
     if (digits.isEmpty) return false;
     return digits == '0708567696' ||
         digits == '254708567696' ||
@@ -123,8 +131,7 @@ class Restaurant {
     final trimmed = (rawPhone ?? '').trim();
     if (trimmed.isEmpty) return '';
     if (isOwnCompanyPhone(trimmed)) return '';
-    if (RegExp(r'^(?:n/?a|none|null|undefined|-+)$', caseSensitive: false)
-        .hasMatch(trimmed)) {
+    if (_placeholderTokenPattern.hasMatch(trimmed)) {
       return '';
     }
     return trimmed;
@@ -141,7 +148,7 @@ class Restaurant {
 
   /// Normalizes a KRA PIN by trimming, uppercasing, and stripping whitespace.
   static String normalizeKraPin(String? pin) {
-    return (pin ?? '').trim().toUpperCase().replaceAll(RegExp(r'\s+'), '');
+    return (pin ?? '').trim().toUpperCase().replaceAll(_whitespacePattern, '');
   }
 
   /// Validates an 11-character Kenyan KRA PIN (`[PA][0-9]{9}[A-Z]`).
@@ -155,7 +162,19 @@ class Restaurant {
         .toLowerCase()
         .replaceAll('&', ' and ')
         .replaceAll(_genericWordsPattern, ' ');
-    return base.replaceAll(RegExp(r'[^a-z0-9]'), '');
+    return base.replaceAll(_nonAlnumPattern, '');
+  }
+
+  /// Extracts normalized alphanumeric tokens for similarity comparison.
+  static Set<String> nameTokens(String value) {
+    final cleaned = _stripCommonDiacritics(value)
+        .toLowerCase()
+        .replaceAll('&', ' and ')
+        .replaceAll(_genericWordsPattern, ' ');
+    return _alnumTokenPattern
+        .allMatches(cleaned)
+        .map((m) => m.group(0)!)
+        .toSet();
   }
 
   /// Returns all non-empty name + alias variants for a restaurant.
@@ -188,30 +207,41 @@ class Restaurant {
     return 1 - previous[b.length] / max(a.length, b.length);
   }
 
+  /// Combined edit and token similarity using pre-normalized strings & token sets.
+  static double similarityFromPrepared(
+    String leftNorm,
+    Set<String> leftTokens,
+    String rightNorm,
+    Set<String> rightTokens,
+  ) {
+    if (leftNorm.isEmpty || rightNorm.isEmpty) return 0;
+    final charScore = restaurantNameEditSimilarity(leftNorm, rightNorm);
+    var shared = 0;
+    if (leftTokens.length <= rightTokens.length) {
+      for (final t in leftTokens) {
+        if (rightTokens.contains(t)) shared++;
+      }
+    } else {
+      for (final t in rightTokens) {
+        if (leftTokens.contains(t)) shared++;
+      }
+    }
+    final tokenScore =
+        (2 * shared) / max(1, leftTokens.length + rightTokens.length);
+    return max(charScore, tokenScore);
+  }
+
   /// Combined edit and token similarity matching `restaurantNameSimilarity` in `data.js`.
   static double restaurantNameSimilarity(String a, String b) {
     final left = normalizeRestaurantName(a);
     final right = normalizeRestaurantName(b);
     if (left.isEmpty || right.isEmpty) return 0;
-    final charScore = restaurantNameEditSimilarity(left, right);
-
-    Set<String> tokens(String value) {
-      final cleaned = _stripCommonDiacritics(value)
-          .toLowerCase()
-          .replaceAll('&', ' and ')
-          .replaceAll(_genericWordsPattern, ' ');
-      return RegExp(r'[a-z0-9]+')
-          .allMatches(cleaned)
-          .map((m) => m.group(0)!)
-          .toSet();
-    }
-
-    final leftTokens = tokens(a);
-    final rightTokens = tokens(b);
-    final shared = leftTokens.where(rightTokens.contains).length;
-    final tokenScore =
-        (2 * shared) / max(1, leftTokens.length + rightTokens.length);
-    return max(charScore, tokenScore);
+    return similarityFromPrepared(
+      left,
+      nameTokens(a),
+      right,
+      nameTokens(b),
+    );
   }
 
   /// Conservative name resolver matching `resolveRestaurantName` in `data.js`.
@@ -374,19 +404,84 @@ class Restaurant {
     Restaurant restaurant,
     List<Restaurant> restaurants,
   ) {
-    final resolved = resolveInvoiceRestaurant(invoice, restaurants);
-    return resolved.status == RestaurantResolutionStatus.matched &&
-        resolved.restaurant?.id == restaurant.id;
+    if (invoice.restaurantId.isNotEmpty) {
+      var idMatchedExisting = false;
+      for (final r in restaurants) {
+        if (r.id == invoice.restaurantId) {
+          if (r.id == restaurant.id) return true;
+          idMatchedExisting = true;
+          break;
+        }
+      }
+      if (idMatchedExisting) return false;
+    }
+
+    final key = normalizeRestaurantName(invoice.restaurantName);
+    if (key.isEmpty || restaurant.id.isEmpty || restaurant.name.isEmpty) {
+      return false;
+    }
+
+    var targetMatches = normalizeRestaurantName(restaurant.name) == key;
+    if (!targetMatches) {
+      for (final alias in restaurant.aliases) {
+        if (normalizeRestaurantName(alias) == key) {
+          targetMatches = true;
+          break;
+        }
+      }
+    }
+    if (!targetMatches) return false;
+
+    var foundTargetInPool = false;
+    for (final other in restaurants) {
+      if (other.id.isEmpty || other.name.isEmpty) continue;
+      if (other.id == restaurant.id) {
+        foundTargetInPool = true;
+        continue;
+      }
+      if (normalizeRestaurantName(other.name) == key) return false;
+      for (final alias in other.aliases) {
+        if (normalizeRestaurantName(alias) == key) return false;
+      }
+    }
+    return foundTargetInPool;
   }
 
   static String invoiceDisplayName(
     Invoice invoice,
     List<Restaurant> restaurants,
   ) {
-    final resolved = resolveInvoiceRestaurant(invoice, restaurants);
-    if (resolved.status == RestaurantResolutionStatus.matched &&
-        resolved.restaurant != null) {
-      return resolved.restaurant!.name;
+    if (invoice.restaurantId.isNotEmpty) {
+      for (final r in restaurants) {
+        if (r.id == invoice.restaurantId) {
+          return r.name;
+        }
+      }
+    }
+    final key = normalizeRestaurantName(invoice.restaurantName);
+    if (key.isNotEmpty) {
+      Restaurant? uniqueMatch;
+      var matches = 0;
+      for (final r in restaurants) {
+        if (r.id.isEmpty || r.name.isEmpty) continue;
+        var matched = normalizeRestaurantName(r.name) == key;
+        if (!matched) {
+          for (final alias in r.aliases) {
+            if (normalizeRestaurantName(alias) == key) {
+              matched = true;
+              break;
+            }
+          }
+        }
+        if (matched) {
+          uniqueMatch = r;
+          matches++;
+          if (matches > 1) break;
+        }
+      }
+      if (matches == 1 && uniqueMatch != null) {
+        return uniqueMatch.name;
+      }
     }
     return invoice.restaurantName.isNotEmpty
         ? invoice.restaurantName

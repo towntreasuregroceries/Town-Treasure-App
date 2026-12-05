@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +12,7 @@ import '../../core/app_lock_guard.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
 import '../../core/widgets/app_print_helper.dart';
+import '../../core/widgets/lazy_paged_list.dart';
 import '../../core/widgets/print_options_sheet.dart';
 import '../invoices/invoice_formatters.dart';
 import 'reports_view_model.dart';
@@ -33,6 +36,8 @@ class StatementsScreen extends StatefulWidget {
 }
 
 class _StatementsScreenState extends State<StatementsScreen> {
+  static const int _pageSize = 10;
+  int _visibleStatementsLimit = _pageSize;
   static const String _allKey = '__all__';
 
   ReportsViewModel? _ownedVm;
@@ -268,102 +273,175 @@ class _StatementsScreenState extends State<StatementsScreen> {
               ),
             ],
           ),
-          body: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      DropdownButtonFormField<String>(
-                        initialValue: validValue,
-                        decoration:
-                            const InputDecoration(labelText: 'Restaurant'),
-                        items: [
-                          const DropdownMenuItem(
-                            value: '',
-                            child: Text('Select restaurant...'),
-                          ),
-                          const DropdownMenuItem(
-                            value: _allKey,
-                            child: Text('All Restaurants (Consolidated)'),
-                          ),
-                          for (final r in rests)
-                            DropdownMenuItem(
-                              value: r.id,
-                              child: Text(r.name),
+          body: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (_visibleStatementsLimit < statements.length &&
+                  (notification is ScrollUpdateNotification ||
+                      notification is OverscrollNotification)) {
+                final m = notification.metrics;
+                if (m.axis == Axis.vertical &&
+                    m.pixels >= m.maxScrollExtent - 320) {
+                  setState(() {
+                    _visibleStatementsLimit = math.min(
+                      statements.length,
+                      _visibleStatementsLimit + _pageSize,
+                    );
+                  });
+                }
+              }
+              return false;
+            },
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+                  sliver: SliverToBoxAdapter(
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            DropdownButtonFormField<String>(
+                              initialValue: validValue,
+                              decoration: const InputDecoration(
+                                labelText: 'Restaurant',
+                              ),
+                              items: [
+                                const DropdownMenuItem(
+                                  value: '',
+                                  child: Text('Select restaurant...'),
+                                ),
+                                const DropdownMenuItem(
+                                  value: _allKey,
+                                  child: Text('All Restaurants (Consolidated)'),
+                                ),
+                                for (final r in rests)
+                                  DropdownMenuItem(
+                                    value: r.id,
+                                    child: Text(r.name),
+                                  ),
+                              ],
+                              onChanged: (v) {
+                                setState(() {
+                                  _selectedRestaurantId = v ?? '';
+                                  _visibleStatementsLimit = _pageSize;
+                                });
+                              },
                             ),
-                        ],
-                        onChanged: (v) {
-                          setState(() => _selectedRestaurantId = v ?? '');
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _pickMonth,
-                              icon: const Icon(Icons.calendar_month, size: 18),
-                              label: Text('Month: $_selectedMonth'),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: _pickMonth,
+                                    icon: const Icon(
+                                      Icons.calendar_month,
+                                      size: 18,
+                                    ),
+                                    label: Text('Month: $_selectedMonth'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                FilledButton.icon(
+                                  onPressed: _busy ? null : _downloadPdf,
+                                  icon: const Icon(
+                                    Icons.download_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text('PDF'),
+                                ),
+                                const SizedBox(width: 8),
+                                OutlinedButton.icon(
+                                  onPressed: _busy ? null : _shareWhatsApp,
+                                  icon: const Icon(
+                                    Icons.chat_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text('WhatsApp'),
+                                ),
+                              ],
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          FilledButton.icon(
-                            onPressed: _busy ? null : _downloadPdf,
-                            icon: const Icon(Icons.download_outlined, size: 18),
-                            label: const Text('PDF'),
-                          ),
-                          const SizedBox(width: 8),
-                          OutlinedButton.icon(
-                            onPressed: _busy ? null : _shareWhatsApp,
-                            icon: const Icon(Icons.chat_outlined, size: 18),
-                            label: const Text('WhatsApp'),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: FilterChip(
-                          key: const Key('chip_statement_show_kra_pin'),
-                          label: const Text('Include KRA PIN on PDF'),
-                          selected: _showKraPin,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (v) => setState(() => _showKraPin = v),
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: FilterChip(
+                                key: const Key('chip_statement_show_kra_pin'),
+                                label: const Text('Include KRA PIN on PDF'),
+                                selected: _showKraPin,
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (v) => setState(() => _showKraPin = v),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              if (statements.isEmpty)
-                const Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Center(
-                      child: Text(
-                        'Select a restaurant and month to preview its monthly statement.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppTheme.slateMuted),
                       ),
                     ),
                   ),
-                )
-              else
-                for (final stmt in statements) ...[
-                  _StatementEtimsStatusBanner(
-                    statement: stmt,
-                    settings: _vm.settings,
+                ),
+                if (statements.isEmpty)
+                  const SliverPadding(
+                    padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    sliver: SliverToBoxAdapter(
+                      child: Card(
+                        child: Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Center(
+                            child: Text(
+                              'Select a restaurant and month to preview its monthly statement.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: AppTheme.slateMuted),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                    sliver: SliverList.builder(
+                      itemCount: math.min(_visibleStatementsLimit, statements.length) +
+                          (_visibleStatementsLimit < statements.length ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        final shown =
+                            math.min(_visibleStatementsLimit, statements.length);
+                        if (index >= shown) {
+                          return LazyLoadMoreFooter(
+                            visibleCount: shown,
+                            totalCount: statements.length,
+                            itemLabel: 'statements',
+                            onLoadMore: () => setState(() {
+                              _visibleStatementsLimit = math.min(
+                                statements.length,
+                                _visibleStatementsLimit + _pageSize,
+                              );
+                            }),
+                          );
+                        }
+                        final stmt = statements[index];
+                        return RepaintBoundary(
+                          key: ValueKey('stmt_${stmt.restaurant.id}_${stmt.month}'),
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _StatementEtimsStatusBanner(
+                                  statement: stmt,
+                                  settings: _vm.settings,
+                                ),
+                                const SizedBox(height: 8),
+                                _StatementPreviewCard(statement: stmt),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                   ),
-                  const SizedBox(height: 8),
-                  _StatementPreviewCard(statement: stmt),
-                  const SizedBox(height: 14),
-                ],
-            ],
+              ],
+            ),
           ),
         );
       },

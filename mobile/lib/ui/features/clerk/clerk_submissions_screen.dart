@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -8,6 +10,7 @@ import '../../../domain/models/models.dart';
 import '../../core/app_lock_guard.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
+import '../../core/widgets/lazy_paged_list.dart';
 import 'clerk_portal_screen.dart';
 import 'clerk_review_sheet.dart';
 import 'clerk_view_model.dart';
@@ -32,7 +35,9 @@ class ClerkSubmissionsScreen extends StatefulWidget {
 }
 
 class _ClerkSubmissionsScreenState extends State<ClerkSubmissionsScreen> {
+  static const int _pageSize = 20;
   final NumberFormat _moneyFmt = NumberFormat('#,##0.00');
+  int _visibleLimit = _pageSize;
   bool _isGeneratingInvite = false;
 
   @override
@@ -316,126 +321,197 @@ class _ClerkSubmissionsScreenState extends State<ClerkSubmissionsScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: vm.loadSubmissions,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            // Clerk Invite & Portal Actions Card
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Maker-Checker Clerk Portal',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 15,
-                        color: AppTheme.slateInk,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Review, adjust wholesale costs, and approve clerk dockets before encrypting into your private vault.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.slateMuted,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton.icon(
-                          key: const Key('btn_generate_clerk_token'),
-                          onPressed:
-                              _isGeneratingInvite ? null : _copyClerkInviteLink,
-                          icon: const Icon(Icons.vpn_key_outlined, size: 18),
-                          label: const Text('Generate & Share Token'),
-                        ),
-                        FilledButton.icon(
-                          onPressed: _isGeneratingInvite
-                              ? null
-                              : _shareClerkPortalWhatsApp,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AppTheme.leafGreen,
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (notification) {
+            if (_visibleLimit < items.length &&
+                (notification is ScrollUpdateNotification ||
+                    notification is OverscrollNotification)) {
+              final m = notification.metrics;
+              if (m.axis == Axis.vertical &&
+                  m.pixels >= m.maxScrollExtent - 320) {
+                setState(() {
+                  _visibleLimit = math.min(items.length, _visibleLimit + _pageSize);
+                });
+              }
+            }
+            return false;
+          },
+          child: CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Clerk Invite & Portal Actions Card
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Maker-Checker Clerk Portal',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                  color: AppTheme.slateInk,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              const Text(
+                                'Review, adjust wholesale costs, and approve clerk dockets before encrypting into your private vault.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppTheme.slateMuted,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  OutlinedButton.icon(
+                                    key: const Key('btn_generate_clerk_token'),
+                                    onPressed: _isGeneratingInvite
+                                        ? null
+                                        : _copyClerkInviteLink,
+                                    icon: const Icon(
+                                      Icons.vpn_key_outlined,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Generate & Share Token'),
+                                  ),
+                                  FilledButton.icon(
+                                    onPressed: _isGeneratingInvite
+                                        ? null
+                                        : _shareClerkPortalWhatsApp,
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: AppTheme.leafGreen,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.share_outlined,
+                                      size: 18,
+                                    ),
+                                    label: const Text('WhatsApp Clerk'),
+                                  ),
+                                  FilledButton.icon(
+                                    onPressed: _openClerkPortal,
+                                    icon: const Icon(
+                                      Icons.assignment_ind_outlined,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Open Clerk Portal'),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
-                          icon: const Icon(Icons.share_outlined, size: 18),
-                          label: const Text('WhatsApp Clerk'),
                         ),
-                        FilledButton.icon(
-                          onPressed: _openClerkPortal,
-                          icon: const Icon(
-                            Icons.assignment_ind_outlined,
-                            size: 18,
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Tabs: Pending / Approved / Rejected
+                      SegmentedButton<ClerkInboxTab>(
+                        segments: [
+                          ButtonSegment(
+                            value: ClerkInboxTab.pending,
+                            icon: const Icon(
+                              Icons.hourglass_top_outlined,
+                              size: 17,
+                            ),
+                            label: Text('Pending (${vm.pendingCount})'),
                           ),
-                          label: const Text('Open Clerk Portal'),
+                          ButtonSegment(
+                            value: ClerkInboxTab.approved,
+                            icon: const Icon(
+                              Icons.check_circle_outline,
+                              size: 17,
+                            ),
+                            label: Text('Approved (${vm.approvedCount})'),
+                          ),
+                          ButtonSegment(
+                            value: ClerkInboxTab.rejected,
+                            icon: const Icon(Icons.undo_outlined, size: 17),
+                            label: Text('Rejected (${vm.rejectedCount})'),
+                          ),
+                        ],
+                        selected: {vm.activeTab},
+                        onSelectionChanged: (selection) {
+                          if (selection.isNotEmpty) {
+                            setState(() => _visibleLimit = _pageSize);
+                            vm.setActiveTab(selection.first);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 14),
+
+                      if (vm.inboxError != null)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppTheme.dangerSurface,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            vm.inboxError!,
+                            style: const TextStyle(color: AppTheme.danger),
+                          ),
                         ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-
-            // Tabs: Pending / Approved / Rejected
-            SegmentedButton<ClerkInboxTab>(
-              segments: [
-                ButtonSegment(
-                  value: ClerkInboxTab.pending,
-                  icon: const Icon(Icons.hourglass_top_outlined, size: 17),
-                  label: Text('Pending (${vm.pendingCount})'),
-                ),
-                ButtonSegment(
-                  value: ClerkInboxTab.approved,
-                  icon: const Icon(Icons.check_circle_outline, size: 17),
-                  label: Text('Approved (${vm.approvedCount})'),
-                ),
-                ButtonSegment(
-                  value: ClerkInboxTab.rejected,
-                  icon: const Icon(Icons.undo_outlined, size: 17),
-                  label: Text('Rejected (${vm.rejectedCount})'),
-                ),
-              ],
-              selected: {vm.activeTab},
-              onSelectionChanged: (selection) {
-                if (selection.isNotEmpty) {
-                  vm.setActiveTab(selection.first);
-                }
-              },
-            ),
-            const SizedBox(height: 14),
-
-            if (vm.inboxError != null)
-              Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppTheme.dangerSurface,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  vm.inboxError!,
-                  style: const TextStyle(color: AppTheme.danger),
-                ),
-              ),
-
-            if (vm.isLoadingInbox && items.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 48),
-                child: Center(
-                  child: CircularProgressIndicator(
-                    color: AppTheme.forestGreen,
+                    ],
                   ),
                 ),
-              )
-            else if (items.isEmpty)
-              _buildEmptyState(vm.activeTab)
-            else
-              ...items.map((item) => _buildSubmissionCard(item)),
-          ],
+              ),
+              if (vm.isLoadingInbox && items.isEmpty)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: 48),
+                    child: Center(
+                      child: CircularProgressIndicator(
+                        color: AppTheme.forestGreen,
+                      ),
+                    ),
+                  ),
+                )
+              else if (items.isEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  sliver: SliverToBoxAdapter(
+                    child: _buildEmptyState(vm.activeTab),
+                  ),
+                )
+              else ...[
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  sliver: SliverList.builder(
+                    itemCount: math.min(_visibleLimit, items.length) +
+                        (_visibleLimit < items.length ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      final shown = math.min(_visibleLimit, items.length);
+                      if (index >= shown) {
+                        return LazyLoadMoreFooter(
+                          visibleCount: shown,
+                          totalCount: items.length,
+                          itemLabel: 'submissions',
+                          onLoadMore: () => setState(() {
+                            _visibleLimit =
+                                math.min(items.length, _visibleLimit + _pageSize);
+                          }),
+                        );
+                      }
+                      final item = items[index];
+                      return RepaintBoundary(
+                        key: ValueKey(item.id),
+                        child: _buildSubmissionCard(item),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );

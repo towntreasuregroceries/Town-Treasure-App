@@ -19,6 +19,7 @@ import '../../core/app_lock_guard.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
 import '../../core/widgets/app_print_helper.dart';
+import '../../core/widgets/lazy_paged_list.dart';
 import '../../core/widgets/print_options_sheet.dart';
 import '../../core/widgets/scoped_text_controllers.dart';
 import '../invoices/invoice_formatters.dart';
@@ -986,10 +987,14 @@ class KraTaxCenterScreen extends StatefulWidget {
 }
 
 class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
+  static const int _pageSize = 20;
   final NumberFormat _moneyFmt = NumberFormat('#,##0.00');
   late String _selectedMonth;
   bool _monthlyEtimsMode = false;
   bool _showAllClients = false;
+  int _dailyVisibleLimit = _pageSize;
+  int _monthlyVisibleLimit = _pageSize;
+  int _expenseVisibleLimit = _pageSize;
 
   @override
   void initState() {
@@ -2548,7 +2553,41 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
           ),
         ],
       ),
-      body: ListView(
+      body: NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (notification is ScrollUpdateNotification ||
+              notification is OverscrollNotification) {
+            final m = notification.metrics;
+            if (m.axis == Axis.vertical && m.pixels >= m.maxScrollExtent - 320) {
+              var changed = false;
+              if (!_monthlyEtimsMode &&
+                  _dailyVisibleLimit < dailyVisibleInvoices.length) {
+                _dailyVisibleLimit = math.min(
+                  dailyVisibleInvoices.length,
+                  _dailyVisibleLimit + _pageSize,
+                );
+                changed = true;
+              } else if (_monthlyEtimsMode &&
+                  _monthlyVisibleLimit < monthlyGroups.length) {
+                _monthlyVisibleLimit = math.min(
+                  monthlyGroups.length,
+                  _monthlyVisibleLimit + _pageSize,
+                );
+                changed = true;
+              } else if (profile.vatRegistered &&
+                  _expenseVisibleLimit < monthExpenses.length) {
+                _expenseVisibleLimit = math.min(
+                  monthExpenses.length,
+                  _expenseVisibleLimit + _pageSize,
+                );
+                changed = true;
+              }
+              if (changed) setState(() {});
+            }
+          }
+          return false;
+        },
+        child: ListView(
         padding: const EdgeInsets.all(14),
         children: [
           // 1. Clean Business Tax & OSCU Banner
@@ -2598,7 +2637,14 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
                       .map((m) => DropdownMenuItem(value: m, child: Text(m)))
                       .toList(),
                   onChanged: (v) {
-                    if (v != null) setState(() => _selectedMonth = v);
+                    if (v != null) {
+                      setState(() {
+                        _selectedMonth = v;
+                        _dailyVisibleLimit = _pageSize;
+                        _monthlyVisibleLimit = _pageSize;
+                        _expenseVisibleLimit = _pageSize;
+                      });
+                    }
                   },
                 ),
               ),
@@ -2805,7 +2851,11 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
             ],
             selected: {_monthlyEtimsMode},
             onSelectionChanged: (sel) {
-              setState(() => _monthlyEtimsMode = sel.first);
+              setState(() {
+                _monthlyEtimsMode = sel.first;
+                _dailyVisibleLimit = _pageSize;
+                _monthlyVisibleLimit = _pageSize;
+              });
             },
           ),
           const SizedBox(height: 10),
@@ -2817,46 +2867,62 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
                   child: Text('No daily-billed invoices for this month.'),
                 ),
               )
-            else
-              ...dailyVisibleInvoices.map((inv) {
+            else ...[
+              ...dailyVisibleInvoices.take(_dailyVisibleLimit).map((inv) {
                 final tax = KraTaxCalculator.computeInvoiceTaxSummary(
                   inv,
                   profile: profile,
                 );
                 final hasQr = (inv.etimsQrData ?? '').trim().isNotEmpty;
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  child: ListTile(
-                    key: Key('kra_inv_${inv.id}'),
-                    onTap: () => _openInvoiceTaxSheet(inv),
-                    title: Text(
-                      '${inv.number} · ${inv.restaurantName}',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    subtitle: Text(
-                      [
-                        if (hasQr) 'eTIMS QR Ready',
-                        if (inv.hasCreditNote) 'Reversed (CN: ${inv.etimsCreditNoteCuNo})',
-                        if (!hasQr && inv.cuInvoiceNumber?.isNotEmpty == true)
-                          'CU: ${inv.cuInvoiceNumber}',
-                        if (profile.vatRegistered && tax.outputVatTotal > 0)
-                          'VAT: KES ${_moneyFmt.format(tax.outputVatTotal)}'
-                        else
-                          'Produce (No VAT): KES ${_moneyFmt.format(tax.exemptTotal)}',
-                      ].join(' · '),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: hasQr ? AppTheme.forestGreen : AppTheme.slateMuted,
-                        fontWeight: hasQr ? FontWeight.w600 : FontWeight.normal,
+                return RepaintBoundary(
+                  key: ValueKey('kra_inv_wrap_${inv.id}'),
+                  child: Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      key: Key('kra_inv_${inv.id}'),
+                      onTap: () => _openInvoiceTaxSheet(inv),
+                      title: Text(
+                        '${inv.number} · ${inv.restaurantName}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
-                    ),
-                    trailing: Icon(
-                      hasQr ? Icons.qr_code_2 : Icons.edit_note_outlined,
-                      color: hasQr ? AppTheme.forestGreen : AppTheme.slateMuted,
+                      subtitle: Text(
+                        [
+                          if (hasQr) 'eTIMS QR Ready',
+                          if (inv.hasCreditNote) 'Reversed (CN: ${inv.etimsCreditNoteCuNo})',
+                          if (!hasQr && inv.cuInvoiceNumber?.isNotEmpty == true)
+                            'CU: ${inv.cuInvoiceNumber}',
+                          if (profile.vatRegistered && tax.outputVatTotal > 0)
+                            'VAT: KES ${_moneyFmt.format(tax.outputVatTotal)}'
+                          else
+                            'Produce (No VAT): KES ${_moneyFmt.format(tax.exemptTotal)}',
+                        ].join(' · '),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: hasQr ? AppTheme.forestGreen : AppTheme.slateMuted,
+                          fontWeight: hasQr ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                      ),
+                      trailing: Icon(
+                        hasQr ? Icons.qr_code_2 : Icons.edit_note_outlined,
+                        color: hasQr ? AppTheme.forestGreen : AppTheme.slateMuted,
+                      ),
                     ),
                   ),
                 );
               }),
+              if (_dailyVisibleLimit < dailyVisibleInvoices.length)
+                LazyLoadMoreFooter(
+                  visibleCount: _dailyVisibleLimit,
+                  totalCount: dailyVisibleInvoices.length,
+                  itemLabel: 'invoices',
+                  onLoadMore: () => setState(() {
+                    _dailyVisibleLimit = math.min(
+                      dailyVisibleInvoices.length,
+                      _dailyVisibleLimit + _pageSize,
+                    );
+                  }),
+                ),
+            ],
           ] else ...[
             if (monthlyGroups.isEmpty)
               const Card(
@@ -2941,7 +3007,7 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
                   );
                 },
               ),
-              ...monthlyGroups.map((group) {
+              ...monthlyGroups.take(_monthlyVisibleLimit).map((group) {
                 final rec = group.existingEtims;
                 final isIssued = rec?.isFiscalized == true;
                 final hasCn = rec?.hasCreditNote == true;
@@ -3069,6 +3135,18 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
                   ),
                 );
               }),
+              if (_monthlyVisibleLimit < monthlyGroups.length)
+                LazyLoadMoreFooter(
+                  visibleCount: _monthlyVisibleLimit,
+                  totalCount: monthlyGroups.length,
+                  itemLabel: 'hotel periods',
+                  onLoadMore: () => setState(() {
+                    _monthlyVisibleLimit = math.min(
+                      monthlyGroups.length,
+                      _monthlyVisibleLimit + _pageSize,
+                    );
+                  }),
+                ),
             ],
           ],
 
@@ -3090,26 +3168,43 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
                   child: Text('No expenses recorded for this month.'),
                 ),
               )
-            else
-              ...monthExpenses.map(
-                (exp) => Card(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  child: ListTile(
-                    onTap: () => _editExpenseInputVat(exp),
-                    title: Text(
-                      exp.desc,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+            else ...[
+              ...monthExpenses.take(_expenseVisibleLimit).map(
+                (exp) => RepaintBoundary(
+                  key: ValueKey('kra_exp_${exp.id}'),
+                  child: Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      onTap: () => _editExpenseInputVat(exp),
+                      title: Text(
+                        exp.desc,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        '${exp.date} · KES ${_moneyFmt.format(exp.amount)}${(exp.inputVatAmount ?? 0) > 0 ? ' · VAT Paid: KES ${_moneyFmt.format(exp.inputVatAmount!)}' : ' · Tap if purchase included 16% VAT'}',
+                        style: const TextStyle(fontSize: 12, color: AppTheme.slateMuted),
+                      ),
+                      trailing: const Icon(Icons.receipt_outlined),
                     ),
-                    subtitle: Text(
-                      '${exp.date} · KES ${_moneyFmt.format(exp.amount)}${(exp.inputVatAmount ?? 0) > 0 ? ' · VAT Paid: KES ${_moneyFmt.format(exp.inputVatAmount!)}' : ' · Tap if purchase included 16% VAT'}',
-                      style: const TextStyle(fontSize: 12, color: AppTheme.slateMuted),
-                    ),
-                    trailing: const Icon(Icons.receipt_outlined),
                   ),
                 ),
               ),
+              if (_expenseVisibleLimit < monthExpenses.length)
+                LazyLoadMoreFooter(
+                  visibleCount: _expenseVisibleLimit,
+                  totalCount: monthExpenses.length,
+                  itemLabel: 'expenses',
+                  onLoadMore: () => setState(() {
+                    _expenseVisibleLimit = math.min(
+                      monthExpenses.length,
+                      _expenseVisibleLimit + _pageSize,
+                    );
+                  }),
+                ),
+            ],
           ],
         ],
+      ),
       ),
     );
   }

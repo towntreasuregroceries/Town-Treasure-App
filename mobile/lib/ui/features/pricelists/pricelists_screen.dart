@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../../data/repositories/vault_repository.dart';
 import '../../../domain/models/models.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/lazy_paged_list.dart';
 import 'pricelist_editor_screen.dart';
 import 'pricelist_preview_screen.dart';
 import 'pricelists_view_model.dart';
@@ -302,26 +303,22 @@ class _PriceListsScreenState extends State<PriceListsScreen> {
                 ),
               ),
               Expanded(
-                child: AnimatedSwitcher(
-                  duration: AppMotion.standard,
-                  child: filtered.isEmpty
-                      ? _EmptyPriceListsState(onCreate: _handleCreateNew)
-                      : ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-                          itemCount: filtered.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 10),
-                          itemBuilder: (context, index) {
-                            final pl = filtered[index];
-                            return _PriceListCard(
-                              priceList: pl,
-                              onView: () => _openPreview(pl),
-                              onEdit: () => _openEditor(pl),
-                              onDuplicate: () => _handleDuplicate(pl),
-                              onDelete: () => _handleDelete(pl),
-                            );
-                          },
-                        ),
+                child: LazyPagedListView<PriceList>(
+                  items: filtered,
+                  pageSize: 20,
+                  itemLabel: 'price lists',
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+                  separatorHeight: 10,
+                  resetKey: '$_searchQuery|$_statusFilter',
+                  itemKey: (pl) => pl.id,
+                  emptyWidget: _EmptyPriceListsState(onCreate: _handleCreateNew),
+                  itemBuilder: (context, pl, index) => _PriceListCard(
+                    priceList: pl,
+                    onView: () => _openPreview(pl),
+                    onEdit: () => _openEditor(pl),
+                    onDuplicate: () => _handleDuplicate(pl),
+                    onDelete: () => _handleDelete(pl),
+                  ),
                 ),
               ),
             ],

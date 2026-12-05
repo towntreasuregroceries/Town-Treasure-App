@@ -50,6 +50,14 @@ class RestaurantActionResult {
   final String message;
 }
 
+/// Pre-normalized restaurant name variant for fast O(1)-overhead similarity checks.
+class _PreparedVariant {
+  const _PreparedVariant(this.normalized, this.tokens);
+
+  final String normalized;
+  final Set<String> tokens;
+}
+
 /// ViewModel for Restaurant client management with 100% logic parity to `nav.js` & `data.js`.
 class RestaurantsViewModel extends ChangeNotifier {
   RestaurantsViewModel({required this._vault}) {
@@ -60,55 +68,161 @@ class RestaurantsViewModel extends ChangeNotifier {
   String _searchQuery = '';
   bool _isBusy = false;
 
+  // Cached O(I + R) invoice-aggregation index so scrolling cards is O(1).
+  // Uses explicit dirty flags because VaultRepository returns List.unmodifiable wrappers.
+  bool _statsIndexDirty = true;
+  Map<String, double> _salesByRestaurantId = const {};
+  Map<String, int> _countByRestaurantId = const {};
+
+  // Cached pre-normalized variant index + per-restaurant similarity cache.
+  bool _variantIndexDirty = true;
+  List<Restaurant> _cachedRestaurantsSnapshot = const [];
+  Map<String, List<_PreparedVariant>> _preparedVariantsById = const {};
+  final Map<String, List<SimilarRestaurantMatch>> _similarCache = {};
+  final Map<String, List<String>> _similarNamesCache = {};
+
+  // Cached search filter output.
+  bool _filterDirty = true;
+  List<Restaurant> _cachedFilteredRestaurants = const [];
+
   String get searchQuery => _searchQuery;
   bool get isBusy => _isBusy;
 
   List<Restaurant> get allRestaurants => _vault.restaurants;
 
   List<Restaurant> get filteredRestaurants {
-    final q = _searchQuery.trim().toLowerCase();
+    if (!_filterDirty) {
+      return _cachedFilteredRestaurants;
+    }
     final list = _vault.restaurants;
-    if (q.isEmpty) return list;
-    return list.where((r) {
+    final q = _searchQuery.trim().toLowerCase();
+    _filterDirty = false;
+    if (q.isEmpty) {
+      _cachedFilteredRestaurants = list;
+      return list;
+    }
+    _cachedFilteredRestaurants = list.where((r) {
       if (r.name.toLowerCase().contains(q)) return true;
       if (r.kraPin.toLowerCase().contains(q)) return true;
       if (r.contact.toLowerCase().contains(q)) return true;
       if (r.phone.toLowerCase().contains(q)) return true;
       if (r.address.toLowerCase().contains(q)) return true;
       return r.aliases.any((a) => a.toLowerCase().contains(q));
-    }).toList();
+    }).toList(growable: false);
+    return _cachedFilteredRestaurants;
   }
 
   void setSearchQuery(String query) {
     if (_searchQuery == query) return;
     _searchQuery = query;
+    _filterDirty = true;
     notifyListeners();
   }
 
-  /// Total non-draft invoiced sales attributed to [restaurant].
-  double totalSalesFor(Restaurant restaurant) {
-    final rests = _vault.restaurants;
-    var total = 0.0;
-    for (final inv in _vault.invoices) {
-      if (inv.isDraft) continue;
-      if (Restaurant.invoiceBelongsToRestaurant(inv, restaurant, rests)) {
-        total += inv.totalSell;
-      }
-    }
-    return total;
+  void _invalidateCaches() {
+    _statsIndexDirty = true;
+    _variantIndexDirty = true;
+    _filterDirty = true;
+    _similarCache.clear();
+    _similarNamesCache.clear();
   }
 
-  /// Count of non-draft invoices attributed to [restaurant].
-  int invoiceCountFor(Restaurant restaurant) {
+  /// Single-pass O(R + I) exact restaurant attribution index matching
+  /// `Restaurant.invoiceBelongsToRestaurant` semantics 100%.
+  void _ensureStatsIndex() {
+    if (!_statsIndexDirty) return;
+    _statsIndexDirty = false;
+
     final rests = _vault.restaurants;
-    var count = 0;
-    for (final inv in _vault.invoices) {
-      if (inv.isDraft) continue;
-      if (Restaurant.invoiceBelongsToRestaurant(inv, restaurant, rests)) {
-        count++;
+    final invoices = _vault.invoices;
+
+    final byId = <String, Restaurant>{};
+    final exactByNorm = <String, List<Restaurant>>{};
+    for (final r in rests) {
+      if (r.id.isNotEmpty) {
+        byId[r.id] = r;
+      }
+      if (r.id.isEmpty || r.name.isEmpty) continue;
+      final seenForThis = <String>{};
+      for (final variant in Restaurant.nameVariants(r)) {
+        final norm = Restaurant.normalizeRestaurantName(variant);
+        if (norm.isNotEmpty && seenForThis.add(norm)) {
+          (exactByNorm[norm] ??= <Restaurant>[]).add(r);
+        }
       }
     }
-    return count;
+
+    final sales = <String, double>{};
+    final counts = <String, int>{};
+    for (final inv in invoices) {
+      if (inv.isDraft) continue;
+      String? matchedId;
+      if (inv.restaurantId.isNotEmpty && byId.containsKey(inv.restaurantId)) {
+        matchedId = inv.restaurantId;
+      } else {
+        final key = Restaurant.normalizeRestaurantName(inv.restaurantName);
+        if (key.isNotEmpty) {
+          final exact = exactByNorm[key];
+          if (exact != null && exact.length == 1) {
+            matchedId = exact.first.id;
+          }
+        }
+      }
+      if (matchedId != null) {
+        sales[matchedId] = (sales[matchedId] ?? 0.0) + inv.totalSell;
+        counts[matchedId] = (counts[matchedId] ?? 0) + 1;
+      }
+    }
+    _salesByRestaurantId = sales;
+    _countByRestaurantId = counts;
+  }
+
+  void _ensureVariantIndex() {
+    if (!_variantIndexDirty) return;
+    _variantIndexDirty = false;
+
+    final rests = _vault.restaurants;
+    _cachedRestaurantsSnapshot = rests;
+    _similarCache.clear();
+    _similarNamesCache.clear();
+
+    final prepared = <String, List<_PreparedVariant>>{};
+    for (final r in rests) {
+      final list = <_PreparedVariant>[];
+      for (final v in Restaurant.nameVariants(r)) {
+        final norm = Restaurant.normalizeRestaurantName(v);
+        if (norm.isEmpty) continue;
+        list.add(_PreparedVariant(norm, Restaurant.nameTokens(v)));
+      }
+      prepared[r.id] = list;
+    }
+    _preparedVariantsById = prepared;
+  }
+
+  /// Total non-draft invoiced sales attributed to [restaurant] (O(1) cached).
+  double totalSalesFor(Restaurant restaurant) {
+    _ensureStatsIndex();
+    return _salesByRestaurantId[restaurant.id] ?? 0.0;
+  }
+
+  /// Count of non-draft invoices attributed to [restaurant] (O(1) cached).
+  int invoiceCountFor(Restaurant restaurant) {
+    _ensureStatsIndex();
+    return _countByRestaurantId[restaurant.id] ?? 0;
+  }
+
+  /// Cached top-3 similar client names for [restaurant] cards (O(1) after first compute).
+  List<String> similarNamesFor(Restaurant restaurant) {
+    _ensureVariantIndex();
+    return _similarNamesCache.putIfAbsent(restaurant.id, () {
+      final similar = findSimilarRecords(restaurant);
+      if (similar.isEmpty) return const <String>[];
+      return similar
+          .map((m) => m.restaurant.name)
+          .toSet()
+          .take(3)
+          .toList(growable: false);
+    });
   }
 
   /// Finds non-exact similar records (`score >= 0.50`) matching `findSimilarRestaurantRecords` in `data.js`.
@@ -116,20 +230,83 @@ class RestaurantsViewModel extends ChangeNotifier {
     Restaurant target, [
     List<Restaurant>? pool,
   ]) {
-    final restaurants = pool ?? _vault.restaurants;
-    final variants = Restaurant.nameVariants(target);
+    if (pool == null) {
+      _ensureVariantIndex();
+      return _similarCache.putIfAbsent(target.id, () {
+        final targetVariants = _preparedVariantsById[target.id] ??
+            Restaurant.nameVariants(target)
+                .map((v) => _PreparedVariant(
+                      Restaurant.normalizeRestaurantName(v),
+                      Restaurant.nameTokens(v),
+                    ))
+                .where((p) => p.normalized.isNotEmpty)
+                .toList(growable: false);
+        if (targetVariants.isEmpty) return const [];
+
+        final matches = <SimilarRestaurantMatch>[];
+        for (final other in _cachedRestaurantsSnapshot) {
+          if (other.id == target.id) continue;
+          final otherVariants = _preparedVariantsById[other.id];
+          if (otherVariants == null || otherVariants.isEmpty) continue;
+          var best = 0.0;
+          for (final a in targetVariants) {
+            for (final b in otherVariants) {
+              final score = Restaurant.similarityFromPrepared(
+                a.normalized,
+                a.tokens,
+                b.normalized,
+                b.tokens,
+              );
+              if (score > best) best = score;
+              if (best >= 1.0) break;
+            }
+            if (best >= 1.0) break;
+          }
+          if (best >= 0.50) {
+            matches.add(SimilarRestaurantMatch(restaurant: other, score: best));
+          }
+        }
+        matches.sort((a, b) {
+          final scoreCmp = b.score.compareTo(a.score);
+          if (scoreCmp != 0) return scoreCmp;
+          return a.restaurant.name.compareTo(b.restaurant.name);
+        });
+        return matches;
+      });
+    }
+
+    final variants = Restaurant.nameVariants(target)
+        .map((v) => _PreparedVariant(
+              Restaurant.normalizeRestaurantName(v),
+              Restaurant.nameTokens(v),
+            ))
+        .where((p) => p.normalized.isNotEmpty)
+        .toList(growable: false);
     if (variants.isEmpty) return const [];
 
     final matches = <SimilarRestaurantMatch>[];
-    for (final other in restaurants) {
+    for (final other in pool) {
       if (other.id == target.id) continue;
-      final otherVariants = Restaurant.nameVariants(other);
+      final otherVariants = Restaurant.nameVariants(other)
+          .map((v) => _PreparedVariant(
+                Restaurant.normalizeRestaurantName(v),
+                Restaurant.nameTokens(v),
+              ))
+          .where((p) => p.normalized.isNotEmpty)
+          .toList(growable: false);
       var best = 0.0;
       for (final a in variants) {
         for (final b in otherVariants) {
-          final score = Restaurant.restaurantNameSimilarity(a, b);
+          final score = Restaurant.similarityFromPrepared(
+            a.normalized,
+            a.tokens,
+            b.normalized,
+            b.tokens,
+          );
           if (score > best) best = score;
+          if (best >= 1.0) break;
         }
+        if (best >= 1.0) break;
       }
       if (best >= 0.50) {
         matches.add(SimilarRestaurantMatch(restaurant: other, score: best));
@@ -160,7 +337,7 @@ class RestaurantsViewModel extends ChangeNotifier {
     }).toList();
 
     final conflictIds = conflicts.map((c) => c.id).toSet();
-    final similar = findSimilarRecords(restaurant, restaurants)
+    final similar = findSimilarRecords(restaurant)
         .where((c) => !conflictIds.contains(c.restaurant.id))
         .toList();
 
@@ -487,6 +664,7 @@ class RestaurantsViewModel extends ChangeNotifier {
   }
 
   void _onVaultChanged() {
+    _invalidateCaches();
     notifyListeners();
   }
 

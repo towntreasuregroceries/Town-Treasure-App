@@ -17,6 +17,7 @@ import '../../core/app_lock_guard.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
 import '../../core/widgets/app_print_helper.dart';
+import '../../core/widgets/lazy_paged_list.dart';
 import '../../core/widgets/print_options_sheet.dart';
 import '../../core/widgets/scoped_text_controllers.dart';
 import '../../core/widgets/vault_key_recovery_dialog.dart';
@@ -1035,12 +1036,15 @@ class _PersonalVaultScreenState extends State<PersonalVaultScreen> {
                             ),
                           ),
                         )
-                      : ListView.separated(
+                      : LazyPagedListView<PersonalDocument>(
+                          items: filtered,
+                          pageSize: 20,
+                          itemLabel: 'documents',
                           padding: const EdgeInsets.fromLTRB(14, 4, 14, 96),
-                          itemCount: filtered.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 8),
-                          itemBuilder: (_, idx) =>
-                              _buildDocumentTile(filtered[idx]),
+                          separatorHeight: 8,
+                          resetKey: '$_selectedCategory|${_searchCtrl.text}',
+                          itemKey: (doc) => doc.id,
+                          itemBuilder: (_, doc, _) => _buildDocumentTile(doc),
                         ),
                 ),
               ],

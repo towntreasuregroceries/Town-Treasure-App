@@ -6,6 +6,7 @@ import '../../../data/services/print_service.dart';
 import '../../../domain/models/models.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_print_helper.dart';
+import '../../core/widgets/lazy_paged_list.dart';
 import '../../core/widgets/print_options_sheet.dart';
 import 'invoice_detail_screen.dart';
 import 'invoice_editor_screen.dart';
@@ -800,28 +801,29 @@ class _InvoicesListScreenState extends State<InvoicesListScreen> {
                           ),
                         ),
                       )
-                    : ListView.separated(
+                    : LazyPagedListView<Invoice>(
+                        items: invoices,
+                        pageSize: 25,
+                        itemLabel: 'invoices',
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 92),
-                        itemCount: invoices.length,
-                        separatorBuilder: (_, _) =>
-                            const SizedBox(height: 10),
-                        itemBuilder: (context, index) {
-                          final inv = invoices[index];
+                        separatorHeight: 10,
+                        resetKey:
+                            '${_vm.searchQuery}|${_vm.filterStatus}|${_vm.filterMonth}|${_vm.filterRestaurantId}',
+                        itemKey: (inv) => inv.id,
+                        itemBuilder: (context, inv, index) {
                           final selectable = inv.status != 'paid';
-                          return RepaintBoundary(
-                            child: _InvoiceListCard(
-                              invoice: inv,
-                              clientName: _vm.displayRestaurantName(inv),
-                              selectionMode: _selectionMode,
-                              selected: selectable && _selectedIds.contains(inv.id),
-                              onToggleSelect: () => _toggleSelected(inv),
-                              onLongPress: selectable
-                                  ? () => _enterSelectionMode(inv.id)
-                                  : null,
-                              onView: () => _openDetail(inv),
-                              onEdit: () => _handleEditInvoice(inv),
-                              onDelete: () => _confirmDeleteInvoice(inv),
-                            ),
+                          return _InvoiceListCard(
+                            invoice: inv,
+                            clientName: _vm.displayRestaurantName(inv),
+                            selectionMode: _selectionMode,
+                            selected: selectable && _selectedIds.contains(inv.id),
+                            onToggleSelect: () => _toggleSelected(inv),
+                            onLongPress: selectable
+                                ? () => _enterSelectionMode(inv.id)
+                                : null,
+                            onView: () => _openDetail(inv),
+                            onEdit: () => _handleEditInvoice(inv),
+                            onDelete: () => _confirmDeleteInvoice(inv),
                           );
                         },
                       ),

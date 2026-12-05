@@ -14,18 +14,16 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u8';
+  static const String updateId = '1.2.19-u9';
 
-  static const String versionLabel = 'v1.2.19 · Update #8';
-  static const String releaseDate = '4 Dec 2026';
-  static const String headline = 'KRA Audit Hardening & Credit Note Safeguards';
+  static const String versionLabel = 'v1.2.19 · Update #9';
+  static const String releaseDate = '5 Dec 2026';
+  static const String headline = 'App-Wide Lazy Loading & Silky-Smooth Scrolling';
 
   static const List<String> highlights = [
-    'SEALED: Zero double-reporting & instant auto-save — KRA-signed CU numbers and QR links now save immediately upon signing, with server-side duplicate protection on retries.',
-    'SEALED: Full KRA Fiscalized Lock — Invoices List now blocks editing or deleting KRA-fiscalized invoices unless reversed with an official Credit Note first.',
-    'SEALED: Accurate Monthly Tax Totals — Reversed (Credit-Noted) daily, weekly & monthly eTIMS invoices are automatically excluded from active sales totals and shown separately.',
-    'SEALED: Exact Non-VAT Math (Tax Code D) — Non-VAT accounts report 100% of every line item to KRA with exact cent-to-cent header reconciliation and OCR fallback items.',
-    'NEW: Official KRA Credit Note Reason Picker (01–06) & tamper-proof read-only CU/Signature/QR fields after KRA signing.',
+    'FIXED: Eliminated scrolling & search lag on the Restaurants list — client sales totals, invoice counts, and duplicate alerts are now pre-indexed once in O(1) instead of recalculating on every scroll frame.',
+    'NEW: App-Wide Lazy Loading — Restaurants, Invoices, KRA & eTIMS Tax Center, Expenses & Capital, Price Lists, Monthly Statements, Clerk Submissions, Personal Vault & Recycle Bin now load smoothly in incremental chunks as you scroll.',
+    'FASTER SEARCH & MATCHING: Typing in search bars filters smoothly without rebuilding entire lists, and invoice-to-client matching is dramatically faster across the entire app.',
   ];
 
   static Future<bool> hasUnseenUpdate(LocalStorageService storage) async {

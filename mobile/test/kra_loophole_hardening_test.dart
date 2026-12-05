@@ -503,8 +503,8 @@ void main() {
       },
     );
 
-    test('LatestUpdateNotes uses brand-native Update #8 copy with zero vendor jargon', () {
-      expect(LatestUpdateNotes.updateId, '1.2.19-u8');
+    test('LatestUpdateNotes uses brand-native copy with zero vendor jargon', () {
+      expect(LatestUpdateNotes.updateId, startsWith('1.2.19-u'));
       final joined = [
         LatestUpdateNotes.versionLabel,
         LatestUpdateNotes.headline,

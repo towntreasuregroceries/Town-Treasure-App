@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../../data/repositories/vault_repository.dart';
 import '../../../domain/models/models.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/lazy_paged_list.dart';
 import '../../core/widgets/scoped_text_controllers.dart';
 import 'expenses_view_model.dart';
 
@@ -2449,12 +2450,14 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
       );
     }
 
-    return ListView.separated(
+    return LazyPagedListView<Expense>(
+      items: items,
+      pageSize: 25,
+      itemLabel: isCapital ? 'capital entries' : 'expenses',
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-      itemCount: items.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final e = items[index];
+      separatorHeight: 8,
+      itemKey: (e) => e.id,
+      itemBuilder: (context, e, index) {
         return Card(
           child: ListTile(
             leading: CircleAvatar(
@@ -2894,12 +2897,14 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
       );
     }
 
-    return ListView.separated(
+    return LazyPagedListView<RecurringExpense>(
+      items: items,
+      pageSize: 25,
+      itemLabel: 'recurring expenses',
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-      itemCount: items.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final r = items[index];
+      separatorHeight: 8,
+      itemKey: (r) => r.id,
+      itemBuilder: (context, r, index) {
         final paid = _vm.isRecurringPaid(r);
         final overdue = _vm.isRecurringOverdue(r);
         final statusColor = paid

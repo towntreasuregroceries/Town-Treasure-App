@@ -10,6 +10,7 @@ import '../../../data/services/supabase_service.dart';
 import '../../../domain/models/models.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
+import '../../core/widgets/lazy_paged_list.dart';
 import 'restaurants_view_model.dart';
 
 /// Mobile-first Material 3 Restaurant Clients management screen.
@@ -206,43 +207,35 @@ class _RestaurantsScreenState extends State<RestaurantsScreen> {
                 ),
               ),
               Expanded(
-                child: AnimatedSwitcher(
-                  duration: AppMotion.standard,
-                  switchInCurve: AppMotion.standardCurve,
-                  child: restaurants.isEmpty
-                      ? _EmptyRestaurantsView(
-                          hasQuery: _searchController.text.trim().isNotEmpty,
-                          onAdd: () => _openEditor(),
-                        )
-                      : ListView.separated(
-                          key: ValueKey(restaurants.length),
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
-                          itemCount: restaurants.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 12),
-                          itemBuilder: (context, index) {
-                            final r = restaurants[index];
-                            final totalSales = _vm.totalSalesFor(r);
-                            final invCount = _vm.invoiceCountFor(r);
-                            final similar = _vm.findSimilarRecords(r);
-                            return _RestaurantCard(
-                              restaurant: r,
-                              totalSalesFormatted:
-                                  'KES ${_moneyFormat.format(totalSales)}',
-                              invoiceCount: invCount,
-                              similarNames: similar
-                                  .map((m) => m.restaurant.name)
-                                  .toSet()
-                                  .take(3)
-                                  .toList(),
-                              onEdit: () => _openEditor(existing: r),
-                              onDelete: () => _confirmDelete(r),
-                              onStatement: widget.onQuickStatement != null
-                                  ? () => widget.onQuickStatement!(r)
-                                  : null,
-                            );
-                          },
-                        ),
+                child: LazyPagedListView<Restaurant>(
+                  items: restaurants,
+                  pageSize: 20,
+                  itemLabel: 'clients',
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
+                  separatorHeight: 12,
+                  resetKey: _vm.searchQuery,
+                  itemKey: (r) => r.id,
+                  emptyWidget: _EmptyRestaurantsView(
+                    hasQuery: _searchController.text.trim().isNotEmpty,
+                    onAdd: () => _openEditor(),
+                  ),
+                  itemBuilder: (context, r, index) {
+                    final totalSales = _vm.totalSalesFor(r);
+                    final invCount = _vm.invoiceCountFor(r);
+                    final similarNames = _vm.similarNamesFor(r);
+                    return _RestaurantCard(
+                      restaurant: r,
+                      totalSalesFormatted:
+                          'KES ${_moneyFormat.format(totalSales)}',
+                      invoiceCount: invCount,
+                      similarNames: similarNames,
+                      onEdit: () => _openEditor(existing: r),
+                      onDelete: () => _confirmDelete(r),
+                      onStatement: widget.onQuickStatement != null
+                          ? () => widget.onQuickStatement!(r)
+                          : null,
+                    );
+                  },
                 ),
               ),
             ],

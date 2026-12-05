@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../../data/repositories/vault_repository.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/lazy_paged_list.dart';
 import 'invoice_formatters.dart';
 import 'invoices_view_model.dart';
 
@@ -247,12 +248,14 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
     if (invoices.isEmpty) {
       return const _EmptyBinState(title: 'No deleted invoices');
     }
-    return ListView.separated(
+    return LazyPagedListView(
+      items: _vm.deletedInvoices,
+      pageSize: 25,
+      itemLabel: 'deleted invoices',
       padding: const EdgeInsets.all(16),
-      itemCount: invoices.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (context, index) {
-        final inv = _vm.deletedInvoices[index];
+      separatorHeight: 10,
+      itemKey: (inv) => inv.id,
+      itemBuilder: (context, inv, index) {
         final checked = _selectedIds.contains(inv.id);
         final deletedStr = inv.deletedAt != null
             ? InvoiceFormatters.formatDisplayDate(inv.deletedAt)
@@ -294,12 +297,14 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
     if (staff.isEmpty) {
       return const _EmptyBinState(title: 'No deleted staff');
     }
-    return ListView.separated(
+    return LazyPagedListView(
+      items: _vm.deletedStaff,
+      pageSize: 25,
+      itemLabel: 'deleted staff',
       padding: const EdgeInsets.all(16),
-      itemCount: staff.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (context, index) {
-        final s = _vm.deletedStaff[index];
+      separatorHeight: 10,
+      itemKey: (s) => s.id,
+      itemBuilder: (context, s, index) {
         final checked = _selectedIds.contains(s.id);
         final deletedStr = s.deletedAt != null
             ? InvoiceFormatters.formatDisplayDate(s.deletedAt)
@@ -341,12 +346,14 @@ class _RecycleBinScreenState extends State<RecycleBinScreen>
     if (priceLists.isEmpty) {
       return const _EmptyBinState(title: 'No deleted price lists');
     }
-    return ListView.separated(
+    return LazyPagedListView(
+      items: _vm.deletedPriceLists,
+      pageSize: 25,
+      itemLabel: 'deleted price lists',
       padding: const EdgeInsets.all(16),
-      itemCount: priceLists.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (context, index) {
-        final pl = _vm.deletedPriceLists[index];
+      separatorHeight: 10,
+      itemKey: (pl) => pl.id,
+      itemBuilder: (context, pl, index) {
         final checked = _selectedIds.contains(pl.id);
         final deletedStr = pl.deletedAt != null
             ? InvoiceFormatters.formatDisplayDate(pl.deletedAt)
