@@ -174,6 +174,25 @@ class DashboardViewModel extends ChangeNotifier {
   bool get needsVaultKeyUnlock => _needsVaultKeyUnlock;
   bool get isSyncing => _isSyncing || _vault.isSyncing;
   bool get isExporting => _isExporting;
+
+  /// True while the Dashboard is actively loading/syncing initial vault data
+  /// and no local records have arrived yet. Keeps metric containers showing an
+  /// active shimmer animation instead of alarming `KES 0.00` placeholders.
+  bool get isMetricsLoading =>
+      (_isLoading || _isSyncing || _vault.isSyncing) &&
+      _vault.invoices.isEmpty &&
+      _vault.restaurants.isEmpty &&
+      _vault.expenses.isEmpty;
+
+  /// Marks initial load pending synchronously before Frame 1 builds so the
+  /// Dashboard never flashes `KES 0.00` before `initialize()` starts.
+  void markInitialLoadPending() {
+    if (_vault.invoices.isEmpty &&
+        _vault.restaurants.isEmpty &&
+        _vault.expenses.isEmpty) {
+      _isLoading = true;
+    }
+  }
   bool get overdueNotificationsEnabled => _overdueNotificationsEnabled;
   bool get hideBalances => _hideBalances;
   NotificationPreferences get notificationPrefs => _notificationPrefs;
@@ -612,6 +631,14 @@ class DashboardViewModel extends ChangeNotifier {
         _notificationPrefs.statementAlertsEnabled) {
       try {
         await _notifications.initializeAndRequestPermission();
+      } catch (_) {}
+    }
+
+    if (_vault.invoices.isEmpty &&
+        _vault.restaurants.isEmpty &&
+        _vault.expenses.isEmpty) {
+      try {
+        await _vault.loadFromLocalCache();
       } catch (_) {}
     }
 

@@ -825,7 +825,14 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
                   18,
                   16,
                   18,
-                  MediaQuery.of(ctx).viewInsets.bottom + 20,
+                  math.max(
+                        MediaQuery.viewInsetsOf(ctx).bottom,
+                        math.max(
+                          MediaQuery.viewPaddingOf(ctx).bottom,
+                          MediaQuery.paddingOf(ctx).bottom,
+                        ),
+                      ) +
+                      20,
                 ),
                 child: SingleChildScrollView(
                   child: Column(
@@ -1117,7 +1124,14 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
               18,
               16,
               18,
-              MediaQuery.of(ctx).viewInsets.bottom + 20,
+              math.max(
+                        MediaQuery.viewInsetsOf(ctx).bottom,
+                        math.max(
+                          MediaQuery.viewPaddingOf(ctx).bottom,
+                          MediaQuery.paddingOf(ctx).bottom,
+                        ),
+                      ) +
+                      20,
             ),
             child: SingleChildScrollView(
               child: Column(

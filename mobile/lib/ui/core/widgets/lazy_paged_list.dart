@@ -4,6 +4,25 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 
+/// Returns the bottom system navigation-bar inset (handling both 3-button and
+/// gesture nav bars on Android edge-to-edge screens).
+double bottomSafeInset(BuildContext context) {
+  return math.max(
+    MediaQuery.viewPaddingOf(context).bottom,
+    MediaQuery.paddingOf(context).bottom,
+  );
+}
+
+/// Safe bottom padding for `showModalBottomSheet` content so action buttons
+/// never sit behind either the on-screen keyboard OR the phone navigation bar.
+double modalSheetBottomPadding(BuildContext context, {double extra = 20}) {
+  return math.max(
+        MediaQuery.viewInsetsOf(context).bottom,
+        bottomSafeInset(context),
+      ) +
+      extra;
+}
+
 /// App-wide virtualized lazy-loading list view.
 ///
 /// Renders items in incremental chunks of [pageSize] wrapped in
@@ -98,11 +117,16 @@ class _LazyPagedListViewState<T> extends State<LazyPagedListView<T>> {
     final total = widget.items.length;
     final visibleCount = math.min(_visibleLimit, total);
     final hasMore = visibleCount < total;
+    final resolvedPadding = widget.padding.resolve(Directionality.of(context));
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final effectivePadding = safeBottom > 0
+        ? resolvedPadding.copyWith(bottom: resolvedPadding.bottom + safeBottom)
+        : resolvedPadding;
 
     return NotificationListener<ScrollNotification>(
       onNotification: _handleScroll,
       child: ListView.separated(
-        padding: widget.padding,
+        padding: effectivePadding,
         physics: widget.physics,
         itemCount: hasMore ? visibleCount + 1 : visibleCount,
         separatorBuilder: (context, index) {

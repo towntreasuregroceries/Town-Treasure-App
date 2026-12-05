@@ -267,7 +267,12 @@ class _ReportsScreenState extends State<ReportsScreen>
     ];
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        28 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Card(
           child: Padding(
@@ -505,7 +510,12 @@ class _ReportsScreenState extends State<ReportsScreen>
     }
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        28 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         if (insights.urgent.isNotEmpty)
           _InsightGroupCard(
@@ -538,7 +548,12 @@ class _ReportsScreenState extends State<ReportsScreen>
   Widget _buildMonthlyPnlTab() {
     final pnl = _vm.buildMonthlyPnL(_pnlMonth);
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        28 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Card(
           child: Padding(
@@ -718,7 +733,12 @@ class _ReportsScreenState extends State<ReportsScreen>
     final report = _activeReport ?? _generateCurrentReport();
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        28 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Card(
           child: Padding(

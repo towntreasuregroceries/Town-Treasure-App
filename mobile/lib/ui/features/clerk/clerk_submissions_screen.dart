@@ -484,7 +484,12 @@ class _ClerkSubmissionsScreenState extends State<ClerkSubmissionsScreen> {
                 )
               else ...[
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    0,
+                    16,
+                    28 + MediaQuery.paddingOf(context).bottom,
+                  ),
                   sliver: SliverList.builder(
                     itemCount: math.min(_visibleLimit, items.length) +
                         (_visibleLimit < items.length ? 1 : 0),

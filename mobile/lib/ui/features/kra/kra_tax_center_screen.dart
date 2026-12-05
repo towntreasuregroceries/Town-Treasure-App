@@ -1297,7 +1297,7 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
                 18,
                 16,
                 18,
-                MediaQuery.of(ctx).viewInsets.bottom + 24,
+                modalSheetBottomPadding(ctx, extra: 24),
               ),
               child: SingleChildScrollView(
                 child: Column(
@@ -2588,7 +2588,12 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
           return false;
         },
         child: ListView(
-        padding: const EdgeInsets.all(14),
+          padding: EdgeInsets.fromLTRB(
+            14,
+            14,
+            14,
+            24 + MediaQuery.paddingOf(context).bottom,
+          ),
         children: [
           // 1. Clean Business Tax & OSCU Banner
           Card(

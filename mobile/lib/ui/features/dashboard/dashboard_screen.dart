@@ -13,6 +13,7 @@ import '../../../data/services/remote_update_service.dart';
 import '../../../domain/models/models.dart';
 import '../../core/developer_preview.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/shimmer_loader.dart';
 import '../../core/widgets/vault_key_recovery_dialog.dart';
 import 'change_password_dialog.dart';
 import 'dashboard_view_model.dart';
@@ -124,6 +125,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _headerAnimController.forward();
 
     if (widget.autoInitialize) {
+      _vm.markInitialLoadPending();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _vm.initialize();
@@ -198,6 +200,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
     final redesignedActive = devPreview?.isRedesignedUiActiveFor(_vm.userEmail) ?? true;
     final hideBalances = _vm.hideBalances;
+    final isMetricsLoading = _vm.isMetricsLoading;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -232,7 +236,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             else
               _buildBrandedSliverHeader(context),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 96 + bottomInset),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
                   if (_vm.needsVaultKeyUnlock)
@@ -252,6 +256,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       padding: const EdgeInsets.only(bottom: 14),
                       child: _ExecutiveHeroCard(
                         metrics: metrics,
+                        isLoading: isMetricsLoading,
                         hideBalances: hideBalances,
                         onToggleHideBalances: _vm.toggleHideBalances,
                         onOpenReports: widget.onOpenReports,
@@ -294,6 +299,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   if (!redesignedActive) ...[
                     _KpiGrid(
                       metrics: metrics,
+                      isLoading: isMetricsLoading,
                       hideBalances: hideBalances,
                     ),
                     const SizedBox(height: 16),
@@ -320,6 +326,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     const SizedBox(height: 14),
                     _ExecutivePulseRow(
                       metrics: metrics,
+                      isLoading: isMetricsLoading,
                       hideBalances: hideBalances,
                       onOpenInvoices: widget.onOpenInvoicesTab,
                       onOpenKraTaxCenter: widget.onOpenKraTaxCenter,
@@ -330,6 +337,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     const SizedBox(height: 14),
                     _CashflowTrendCard(
                       trend: metrics.monthlyTrend,
+                      isLoading: isMetricsLoading,
                       hideBalances: hideBalances,
                       onToggleHideBalances: _vm.toggleHideBalances,
                       onOpenReports: widget.onOpenReports,
@@ -338,6 +346,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     _TopClientsMonthCard(
                       clients: metrics.topClients,
                       totalMonthRevenue: metrics.thisMonthRevenue,
+                      isLoading: isMetricsLoading,
                       hideBalances: hideBalances,
                       onOpenStatements: widget.onOpenStatements,
                     ),
@@ -347,6 +356,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     invoices: metrics.recentInvoices,
                     restaurantNameBuilder: _vm.restaurantDisplayName,
                     redesigned: redesignedActive,
+                    isLoading: isMetricsLoading,
                     hideBalances: hideBalances,
                     onViewAll: widget.onOpenInvoicesTab,
                     onOpenInvoice: widget.onOpenInvoice,
@@ -847,10 +857,12 @@ class _PendingClerkBanner extends StatelessWidget {
 class _KpiGrid extends StatelessWidget {
   const _KpiGrid({
     required this.metrics,
+    this.isLoading = false,
     this.hideBalances = false,
   });
 
   final DashboardMetrics metrics;
+  final bool isLoading;
   final bool hideBalances;
 
   @override
@@ -934,6 +946,7 @@ class _KpiGrid extends StatelessWidget {
                 child: _AnimatedKpiCard(
                   data: cards[i],
                   delayIndex: i,
+                  isLoading: isLoading,
                 ),
               ),
           ],
@@ -967,10 +980,12 @@ class _AnimatedKpiCard extends StatelessWidget {
   const _AnimatedKpiCard({
     required this.data,
     required this.delayIndex,
+    this.isLoading = false,
   });
 
   final _KpiCardData data;
   final int delayIndex;
+  final bool isLoading;
 
   @override
   Widget build(BuildContext context) {
@@ -1025,28 +1040,34 @@ class _AnimatedKpiCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 12),
-              Text(
-                data.value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.slateInk,
-                  letterSpacing: -0.3,
+              if (isLoading) ...[
+                const ShimmerBox(width: 112, height: 20, borderRadius: 6),
+                const SizedBox(height: 6),
+                const ShimmerBox(width: 78, height: 12, borderRadius: 5),
+              ] else ...[
+                Text(
+                  data.value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.slateInk,
+                    letterSpacing: -0.3,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                data.subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
-                  color: AppTheme.slateMuted,
+                const SizedBox(height: 4),
+                Text(
+                  data.subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: AppTheme.slateMuted,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -1177,6 +1198,7 @@ class _RecentInvoicesSection extends StatelessWidget {
     required this.invoices,
     required this.restaurantNameBuilder,
     this.redesigned = false,
+    this.isLoading = false,
     this.hideBalances = false,
     this.onViewAll,
     this.onOpenInvoice,
@@ -1186,6 +1208,7 @@ class _RecentInvoicesSection extends StatelessWidget {
   final List<Invoice> invoices;
   final String Function(Invoice invoice) restaurantNameBuilder;
   final bool redesigned;
+  final bool isLoading;
   final bool hideBalances;
   final VoidCallback? onViewAll;
   final void Function(Invoice invoice)? onOpenInvoice;
@@ -1240,7 +1263,13 @@ class _RecentInvoicesSection extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            if (invoices.isEmpty)
+            if (isLoading)
+              const Padding(
+                key: Key('dashboard_recent_loading'),
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: ShimmerListPlaceholder(rows: 3, showAvatar: true),
+              )
+            else if (invoices.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 24),
                 child: Center(
@@ -1411,6 +1440,7 @@ class _StatusBadge extends StatelessWidget {
 class _ExecutiveHeroCard extends StatelessWidget {
   const _ExecutiveHeroCard({
     required this.metrics,
+    this.isLoading = false,
     this.hideBalances = false,
     this.onToggleHideBalances,
     this.onOpenReports,
@@ -1420,6 +1450,7 @@ class _ExecutiveHeroCard extends StatelessWidget {
   });
 
   final DashboardMetrics metrics;
+  final bool isLoading;
   final bool hideBalances;
   final VoidCallback? onToggleHideBalances;
   final VoidCallback? onOpenReports;
@@ -1477,44 +1508,52 @@ class _ExecutiveHeroCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (!hideBalances && deltaText != null) ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
+              if (isLoading)
+                const ShimmerStatusBadge(
+                  key: Key('dashboard_hero_loading_badge'),
+                  label: 'Loading metrics...',
+                  onDark: true,
+                )
+              else ...[
+                if (!hideBalances && deltaText != null) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      deltaText,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFD1FAE5),
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ),
+                  const SizedBox(width: 6),
+                ],
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.10),
+                    color: Colors.white.withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
-                    deltaText,
+                    marginLabel,
                     style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFFD1FAE5),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
                       fontFeatures: [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
               ],
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  marginLabel,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -1522,24 +1561,35 @@ class _ExecutiveHeroCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: AnimatedSwitcher(
-                    duration: AppMotion.fast,
-                    child: Text(
-                      'KES ${DashboardViewModel.formatMoneyOrMask(metrics.thisMonthRevenue, hidden: hideBalances)}',
-                      key: ValueKey<bool>(hideBalances),
-                      style: const TextStyle(
-                        fontSize: 27,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                        letterSpacing: -0.6,
-                        fontFeatures: [FontFeature.tabularFigures()],
+                child: isLoading
+                    ? const Align(
+                        alignment: Alignment.centerLeft,
+                        child: ShimmerBox(
+                          key: Key('dashboard_hero_revenue_shimmer'),
+                          width: 196,
+                          height: 30,
+                          borderRadius: 10,
+                          onDark: true,
+                        ),
+                      )
+                    : FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: AnimatedSwitcher(
+                          duration: AppMotion.fast,
+                          child: Text(
+                            'KES ${DashboardViewModel.formatMoneyOrMask(metrics.thisMonthRevenue, hidden: hideBalances)}',
+                            key: ValueKey<bool>(hideBalances),
+                            style: const TextStyle(
+                              fontSize: 27,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                              letterSpacing: -0.6,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                ),
               ),
               if (onToggleHideBalances != null) ...[
                 const SizedBox(width: 10),
@@ -1569,19 +1619,30 @@ class _ExecutiveHeroCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 5),
-          Text(
-            'Net Profit: KES ${DashboardViewModel.formatMoneyOrMask(metrics.thisMonthProfit, hidden: hideBalances)} · $paid/$total settled',
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: Color(0xFFD1FAE5),
-              fontFeatures: [FontFeature.tabularFigures()],
+          if (isLoading)
+            const Padding(
+              padding: EdgeInsets.only(top: 3),
+              child: ShimmerBox(
+                width: 210,
+                height: 14,
+                borderRadius: 6,
+                onDark: true,
+              ),
+            )
+          else
+            Text(
+              'Net Profit: KES ${DashboardViewModel.formatMoneyOrMask(metrics.thisMonthProfit, hidden: hideBalances)} · $paid/$total settled',
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: Color(0xFFD1FAE5),
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
             ),
-          ),
           const SizedBox(height: 12),
           ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: LinearProgressIndicator(
-              value: ratio,
+              value: isLoading ? null : ratio,
               minHeight: 6,
               backgroundColor: Colors.white.withValues(alpha: 0.18),
               valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF86EFAC)),
@@ -1675,6 +1736,7 @@ class _HeroActionPill extends StatelessWidget {
 class _ExecutivePulseRow extends StatelessWidget {
   const _ExecutivePulseRow({
     required this.metrics,
+    this.isLoading = false,
     this.hideBalances = false,
     this.onOpenInvoices,
     this.onOpenKraTaxCenter,
@@ -1682,6 +1744,7 @@ class _ExecutivePulseRow extends StatelessWidget {
   });
 
   final DashboardMetrics metrics;
+  final bool isLoading;
   final bool hideBalances;
   final VoidCallback? onOpenInvoices;
   final VoidCallback? onOpenKraTaxCenter;
@@ -1729,34 +1792,45 @@ class _ExecutivePulseRow extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 5),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              'KES ${DashboardViewModel.formatMoneyOrMask(metrics.pendingBillsAmount, hidden: hideBalances)}',
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.slateInk,
-                                fontFeatures: [FontFeature.tabularFigures()],
+                          if (isLoading) ...[
+                            const ShimmerBox(
+                              key: Key('dashboard_pulse_receivables_shimmer'),
+                              width: 112,
+                              height: 18,
+                              borderRadius: 6,
+                            ),
+                            const SizedBox(height: 6),
+                            const ShimmerBox(width: 74, height: 12, borderRadius: 5),
+                          ] else ...[
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                'KES ${DashboardViewModel.formatMoneyOrMask(metrics.pendingBillsAmount, hidden: hideBalances)}',
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.slateInk,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            hasOverdue
-                                ? '${metrics.overdueBillsCount} overdue · ${metrics.pendingBillsCount} open'
-                                : '${metrics.pendingBillsCount} open',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: hasOverdue
-                                  ? AppTheme.danger
-                                  : AppTheme.slateMuted,
+                            const SizedBox(height: 3),
+                            Text(
+                              hasOverdue
+                                  ? '${metrics.overdueBillsCount} overdue · ${metrics.pendingBillsCount} open'
+                                  : '${metrics.pendingBillsCount} open',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: hasOverdue
+                                    ? AppTheme.danger
+                                    : AppTheme.slateMuted,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),
@@ -1785,31 +1859,37 @@ class _ExecutivePulseRow extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 5),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              'KES ${DashboardViewModel.formatMoneyOrMask(metrics.thisMonthExpenses, hidden: hideBalances)}',
+                          if (isLoading) ...[
+                            const ShimmerBox(width: 112, height: 18, borderRadius: 6),
+                            const SizedBox(height: 6),
+                            const ShimmerBox(width: 84, height: 12, borderRadius: 5),
+                          ] else ...[
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                'KES ${DashboardViewModel.formatMoneyOrMask(metrics.thisMonthExpenses, hidden: hideBalances)}',
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.slateInk,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              expRatioLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.slateInk,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.slateMuted,
                                 fontFeatures: [FontFeature.tabularFigures()],
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            expRatioLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.slateMuted,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                          ),
+                          ],
                         ],
                       ),
                     ),
@@ -1835,35 +1915,47 @@ class _ExecutivePulseRow extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                       Expanded(
-                        child: Text(
-                          'KRA eTIMS Compliance · $etimsReady of $etimsTotal fiscalized',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        child: isLoading
+                            ? const Align(
+                                alignment: Alignment.centerLeft,
+                                child: ShimmerBox(
+                                  width: 180,
+                                  height: 13,
+                                  borderRadius: 5,
+                                ),
+                              )
+                            : Text(
+                                'KRA eTIMS Compliance · $etimsReady of $etimsTotal fiscalized',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.slateInk,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                      ),
+                      const SizedBox(width: 8),
+                      if (isLoading)
+                        const ShimmerBox(width: 28, height: 13, borderRadius: 5)
+                      else
+                        Text(
+                          etimsPctLabel,
                           style: const TextStyle(
                             fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.slateInk,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0F3D24),
                             fontFeatures: [FontFeature.tabularFigures()],
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        etimsPctLabel,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF0F3D24),
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 8),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(4),
                     child: LinearProgressIndicator(
-                      value: etimsRatio,
+                      value: isLoading ? null : etimsRatio,
                       minHeight: 5,
                       backgroundColor: const Color(0xFFEDF2ED),
                       valueColor: const AlwaysStoppedAnimation<Color>(
@@ -1884,12 +1976,14 @@ class _ExecutivePulseRow extends StatelessWidget {
 class _CashflowTrendCard extends StatelessWidget {
   const _CashflowTrendCard({
     required this.trend,
+    this.isLoading = false,
     this.hideBalances = false,
     this.onToggleHideBalances,
     this.onOpenReports,
   });
 
   final List<DashboardMonthPoint> trend;
+  final bool isLoading;
   final bool hideBalances;
   final VoidCallback? onToggleHideBalances;
   final VoidCallback? onOpenReports;
@@ -1963,7 +2057,11 @@ class _CashflowTrendCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 14),
-            if (hideBalances)
+            if (isLoading)
+              const ShimmerBarChartPlaceholder(
+                key: Key('dashboard_cashflow_loading'),
+              )
+            else if (hideBalances)
               Container(
                 key: const Key('cashflow_hidden_placeholder'),
                 width: double.infinity,
@@ -2199,12 +2297,14 @@ class _TopClientsMonthCard extends StatelessWidget {
   const _TopClientsMonthCard({
     required this.clients,
     this.totalMonthRevenue = 0,
+    this.isLoading = false,
     this.hideBalances = false,
     this.onOpenStatements,
   });
 
   final List<DashboardTopClient> clients;
   final double totalMonthRevenue;
+  final bool isLoading;
   final bool hideBalances;
   final VoidCallback? onOpenStatements;
 
@@ -2254,7 +2354,13 @@ class _TopClientsMonthCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
-            if (clients.isEmpty)
+            if (isLoading)
+              const Padding(
+                key: Key('dashboard_top_clients_loading'),
+                padding: EdgeInsets.symmetric(vertical: 4),
+                child: ShimmerListPlaceholder(rows: 3),
+              )
+            else if (clients.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 10),
                 child: Text(

@@ -907,7 +907,12 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(14),
+        padding: EdgeInsets.fromLTRB(
+          14,
+          14,
+          14,
+          32 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           if (widget.standaloneClerkApp &&
               vm.hasUpdateAvailable &&

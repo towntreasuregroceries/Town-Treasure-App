@@ -14,16 +14,16 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u9';
+  static const String updateId = '1.2.19-u10';
 
-  static const String versionLabel = 'v1.2.19 · Update #9';
+  static const String versionLabel = 'v1.2.19 · Update #10';
   static const String releaseDate = '5 Dec 2026';
-  static const String headline = 'App-Wide Lazy Loading & Silky-Smooth Scrolling';
+  static const String headline = 'Live Dashboard Loading Animations & Navigation Bar Clearance';
 
   static const List<String> highlights = [
-    'FIXED: Eliminated scrolling & search lag on the Restaurants list — client sales totals, invoice counts, and duplicate alerts are now pre-indexed once in O(1) instead of recalculating on every scroll frame.',
-    'NEW: App-Wide Lazy Loading — Restaurants, Invoices, KRA & eTIMS Tax Center, Expenses & Capital, Price Lists, Monthly Statements, Clerk Submissions, Personal Vault & Recycle Bin now load smoothly in incremental chunks as you scroll.',
-    'FASTER SEARCH & MATCHING: Typing in search bars filters smoothly without rebuilding entire lists, and invoice-to-client matching is dramatically faster across the entire app.',
+    'FIXED: Dashboard no longer flashes KES 0.00 before your encrypted metrics finish loading — every KPI card, chart, and list now displays a smooth shimmer loading animation while hydrating.',
+    'FIXED: Bottom buttons, modal sheet actions, and list footers now clear the phone navigation bar cleanly across Dashboard, KRA Tax Center, Print Center, PDF Form Filler, Statements, Clerks, Expenses & Lists.',
+    'INCLUDED: Silky-smooth Restaurants list & app-wide lazy loading across all major lists.',
   ];
 
   static Future<bool> hasUnseenUpdate(LocalStorageService storage) async {

@@ -203,7 +203,14 @@ class _InvoiceEditorScreenState extends State<InvoiceEditorScreen> {
             20,
             16,
             20,
-            20 + MediaQuery.of(ctx).viewInsets.bottom,
+            20 +
+                math.max(
+                  MediaQuery.viewInsetsOf(ctx).bottom,
+                  math.max(
+                    MediaQuery.viewPaddingOf(ctx).bottom,
+                    MediaQuery.paddingOf(ctx).bottom,
+                  ),
+                ),
           ),
           child: SingleChildScrollView(
             child: Column(

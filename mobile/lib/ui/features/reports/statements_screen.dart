@@ -399,7 +399,12 @@ class _StatementsScreenState extends State<StatementsScreen> {
                   )
                 else
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      0,
+                      16,
+                      28 + MediaQuery.paddingOf(context).bottom,
+                    ),
                     sliver: SliverList.builder(
                       itemCount: math.min(_visibleStatementsLimit, statements.length) +
                           (_visibleStatementsLimit < statements.length ? 1 : 0),

@@ -325,7 +325,12 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
             label: const Text('New Document'),
           ),
           body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              14,
+              16,
+              88 + MediaQuery.paddingOf(context).bottom,
+            ),
             children: [
               Card(
                 color: AppTheme.successSurface,
@@ -1614,7 +1619,12 @@ class _BrandedDocumentEditorScreenState
           ),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(12, 14, 12, 40),
+              padding: EdgeInsets.fromLTRB(
+                12,
+                14,
+                12,
+                40 + MediaQuery.paddingOf(context).bottom,
+              ),
               children: [
                 Center(
                   child: ConstrainedBox(

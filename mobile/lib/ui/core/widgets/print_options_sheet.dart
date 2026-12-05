@@ -9,6 +9,7 @@ import '../../../data/repositories/vault_repository.dart';
 import '../../../data/services/print_service.dart';
 import '../theme/app_theme.dart';
 import '../user_friendly_error.dart';
+import 'lazy_paged_list.dart';
 import 'branded_pdf_viewer_screen.dart';
 
 /// Descriptor for any printable business document (Invoice, Multi-Invoice Batch,
@@ -354,7 +355,7 @@ class _PrintOptionsSheetState extends State<PrintOptionsSheet> {
         16,
         12,
         16,
-        16 + MediaQuery.of(context).viewInsets.bottom,
+        modalSheetBottomPadding(context, extra: 20),
       ),
       child: SingleChildScrollView(
         child: Column(
