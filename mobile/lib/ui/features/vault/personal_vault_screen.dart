@@ -1142,7 +1142,7 @@ class _PersonalVaultScreenState extends State<PersonalVaultScreen> {
                 tooltip: 'Fill, Sign & Stamp',
                 onPressed: () => _fillAndStampDocument(doc),
                 icon: const Icon(
-                  Icons.edit_document,
+                  Icons.edit_note,
                   color: AppTheme.forestGreen,
                 ),
               ),

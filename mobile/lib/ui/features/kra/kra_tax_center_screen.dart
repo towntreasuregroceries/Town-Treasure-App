@@ -273,7 +273,7 @@ class KraTaxCenterScreen extends StatefulWidget {
                   await showDialog<void>(
                     context: ctx,
                     builder: (dCtx) => AlertDialog(
-                      icon: const Icon(Icons.block, color: AppTheme.danger, size: 30),
+                      icon: const Icon(Icons.cancel_outlined, color: AppTheme.danger, size: 30),
                       title: const Text('Company KRA PIN Required'),
                       content: Text(
                         '${previewInv.restaurantName} has an Individual KRA PIN ("$buyerPin"). '
@@ -1544,7 +1544,7 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
                         children: [
                           Icon(
                             lockHash.isNotEmpty
-                                ? Icons.lock
+                                ? Icons.lock_outline
                                 : Icons.lock_open_outlined,
                             size: 18,
                             color: lockHash.isNotEmpty

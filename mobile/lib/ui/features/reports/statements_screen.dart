@@ -507,7 +507,7 @@ class _StatementEtimsStatusBanner extends StatelessWidget {
     } else {
       bg = AppTheme.warningSurface;
       fg = AppTheme.warning;
-      icon = Icons.pending_actions_outlined;
+      icon = Icons.schedule_outlined;
       headline = isWeekly
           ? 'Weekly eTIMS Not Yet Issued (${statement.monthName})'
           : 'Monthly eTIMS Not Yet Issued (${statement.monthName})';

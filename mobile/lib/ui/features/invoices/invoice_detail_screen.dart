@@ -776,7 +776,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                             Icon(
                               inv.isPaid
                                   ? Icons.verified_outlined
-                                  : Icons.pie_chart_outline,
+                                  : Icons.analytics_outlined,
                               color: inv.isPaid
                                   ? AppTheme.forestGreen
                                   : AppTheme.info,

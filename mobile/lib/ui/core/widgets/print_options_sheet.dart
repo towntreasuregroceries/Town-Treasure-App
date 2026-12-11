@@ -9,6 +9,7 @@ import '../../../data/repositories/vault_repository.dart';
 import '../../../data/services/print_service.dart';
 import '../theme/app_theme.dart';
 import '../user_friendly_error.dart';
+import 'app_glyph.dart';
 import 'lazy_paged_list.dart';
 import 'branded_pdf_viewer_screen.dart';
 
@@ -381,8 +382,9 @@ class _PrintOptionsSheetState extends State<PrintOptionsSheet> {
                     color: AppTheme.sageTint,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(
-                    Icons.print_outlined,
+                  child: const AppGlyph(
+                    AppGlyphKind.print,
+                    size: 22,
                     color: AppTheme.forestGreen,
                   ),
                 ),
@@ -449,7 +451,7 @@ class _PrintOptionsSheetState extends State<PrintOptionsSheet> {
                         onPressed: _copies > 1 && !_busy
                             ? () => setState(() => _copies--)
                             : null,
-                        icon: const Icon(Icons.remove, size: 18),
+                        icon: const AppGlyph(AppGlyphKind.minus, size: 18),
                       ),
                       Text(
                         '$_copies ${_copies == 1 ? 'copy' : 'copies'}',
@@ -478,20 +480,20 @@ class _PrintOptionsSheetState extends State<PrintOptionsSheet> {
                 FilledButton.icon(
                   key: const Key('btn_system_print'),
                   onPressed: _busy ? null : _handleSystemPrint,
-                  icon: const Icon(Icons.print_outlined, size: 18),
+                  icon: const AppGlyph(AppGlyphKind.print, size: 18),
                   label: const Text('System / Wi-Fi Print'),
                 ),
                 if (!widget.fromPreview)
                   OutlinedButton.icon(
                     key: const Key('btn_print_preview'),
                     onPressed: _busy ? null : _handleInteractivePreview,
-                    icon: const Icon(Icons.visibility_outlined, size: 18),
+                    icon: const AppGlyph(AppGlyphKind.visibility, size: 18),
                     label: const Text('View PDF in App'),
                   ),
                 OutlinedButton.icon(
                   key: const Key('btn_share_printer_app'),
                   onPressed: _busy ? null : _handleShareToPrinterApp,
-                  icon: const Icon(Icons.bluetooth_connected_outlined, size: 18),
+                  icon: const AppGlyph(AppGlyphKind.bluetooth, size: 18),
                   label: const Text('Send to Printer App'),
                 ),
                 OutlinedButton.icon(
@@ -517,8 +519,8 @@ class _PrintOptionsSheetState extends State<PrintOptionsSheet> {
                 children: [
                   Row(
                     children: [
-                      const Icon(
-                        Icons.wifi_outlined,
+                      const AppGlyph(
+                        AppGlyphKind.wifi,
                         color: AppTheme.forestGreen,
                         size: 20,
                       ),
@@ -542,7 +544,7 @@ class _PrintOptionsSheetState extends State<PrintOptionsSheet> {
                                 height: 14,
                                 child: CircularProgressIndicator(strokeWidth: 2),
                               )
-                            : const Icon(Icons.radar, size: 18),
+                            : const AppGlyph(AppGlyphKind.radar, size: 18),
                         label: Text(_scanning ? 'Scanning...' : 'Scan Wi-Fi'),
                       ),
                     ],
@@ -555,7 +557,7 @@ class _PrintOptionsSheetState extends State<PrintOptionsSheet> {
                       children: _discovered
                           .map(
                             (p) => ActionChip(
-                              avatar: const Icon(Icons.print, size: 16),
+                              avatar: const AppGlyph(AppGlyphKind.print, size: 16),
                               label: Text(p.displayLabel),
                               onPressed: () {
                                 setState(() {

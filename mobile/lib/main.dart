@@ -15,6 +15,7 @@ import 'data/services/remote_update_service.dart';
 import 'data/services/cloudflare_backend_service.dart';
 import 'data/services/supabase_service.dart';
 import 'ui/core/app_lock_guard.dart';
+export 'ui/core/app_lock_guard.dart' show AppLockController;
 import 'ui/core/app_shell.dart';
 import 'ui/core/developer_preview.dart';
 import 'ui/core/theme/app_theme.dart';
@@ -97,35 +98,6 @@ Future<void> main() async {
       duplicateDetectorService: duplicateDetectorService,
     ),
   );
-}
-
-/// Holds background screen-lock state above `MaterialApp`'s `Navigator` so
-/// locking hides all screens, sheets, and dialogs behind an opaque lock curtain
-/// WITHOUT popping routes or destroying half-filled forms (100% continuation).
-class AppLockController extends ChangeNotifier {
-  bool _isLocked = false;
-  int _lockEpoch = 0;
-
-  bool get isLocked => _isLocked;
-  int get lockEpoch => _lockEpoch;
-
-  void lock() {
-    _isLocked = true;
-    _lockEpoch++;
-    notifyListeners();
-  }
-
-  void unlock() {
-    if (!_isLocked) return;
-    _isLocked = false;
-    notifyListeners();
-  }
-
-  void bumpLockEpoch() {
-    if (!_isLocked) return;
-    _lockEpoch++;
-    notifyListeners();
-  }
 }
 
 class TownTreasureApp extends StatelessWidget {

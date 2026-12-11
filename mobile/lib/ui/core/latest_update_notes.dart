@@ -14,17 +14,17 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u12';
+  static const String updateId = '1.2.19-u13';
 
-  static const String versionLabel = 'v1.2.19 · Update #12';
+  static const String versionLabel = 'v1.2.19 · Update #13';
   static const String releaseDate = '11 Dec 2026';
   static const String headline =
-      'Clear Gross vs Net Profit, Expenses in Report Builder & Clerk Document Tools';
+      'Crisp Icons Everywhere & Clerk Security Phone Lock';
 
   static const List<String> highlights = [
-    'DASHBOARD PROFIT CLARITY: The Executive Hero card now shows Gross Profit minus Expenses equal Net Profit side-by-side at first glance, with invoice Operation Costs clearly separated from business Expenses.',
-    'REPORT BUILDER EXPENSES & NET PROFIT: Financial reports (both General and Restaurant) now show Operation Cost, Gross Profit, Business Expenses, Expenses by Category, and Net Profit on screen as well as inside exported PDF & Excel files.',
-    'CLERK DOCUMENT & PDF STUDIO: Paired Clerks now have direct access to Branded Document Studio and Fill, Stamp & Sign PDF (including inline signature scan when signing for the first time) right from the Clerk Portal.',
+    'FIXED MISSING ICONS: Replaced all unbundled toolbar and portal icons across both the Owner and Clerk apps so buttons and toolbars always show crisp icons instead of fallback symbols.',
+    'CLERK SECURITY PHONE LOCK: Added Fingerprint / Face / Phone PIN lock to the Clerk app (matching the Owner app), with a guided setup prompt on first launch and instant lock when switching apps or minimizing.',
+    'DASHBOARD & REPORT PROFIT CLARITY: Dashboard Hero, Monthly P&L, and Report Builder clearly separate Operation Costs and Business Expenses so Net Profit makes sense immediately.',
   ];
 
   static Future<bool> hasUnseenUpdate(LocalStorageService storage) async {

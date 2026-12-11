@@ -387,7 +387,7 @@ class _ExpensesHubScreenState extends State<ExpensesHubScreen>
                           ),
                           ButtonSegment<String>(
                             value: Staff.payTypeDaily,
-                            icon: Icon(Icons.today_outlined, size: 16),
+                            icon: Icon(Icons.calendar_today_outlined, size: 16),
                             label: Text('Casual / Daily'),
                           ),
                         ],

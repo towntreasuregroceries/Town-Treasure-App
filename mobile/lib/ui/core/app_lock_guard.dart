@@ -1,4 +1,36 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
+
+/// Holds background screen-lock state above `MaterialApp`'s `Navigator` so
+/// locking hides all screens, sheets, and dialogs behind an opaque lock curtain
+/// WITHOUT popping routes or destroying half-filled forms (100% continuation).
+class AppLockController extends ChangeNotifier {
+  AppLockController({bool initialLocked = false}) : _isLocked = initialLocked;
+
+  bool _isLocked;
+  int _lockEpoch = 0;
+
+  bool get isLocked => _isLocked;
+  int get lockEpoch => _lockEpoch;
+
+  void lock() {
+    _isLocked = true;
+    _lockEpoch++;
+    notifyListeners();
+  }
+
+  void unlock() {
+    if (!_isLocked) return;
+    _isLocked = false;
+    notifyListeners();
+  }
+
+  void bumpLockEpoch() {
+    if (!_isLocked) return;
+    _lockEpoch++;
+    notifyListeners();
+  }
+}
 
 /// Coordinates temporary suppression of background screen-lock when the app
 /// intentionally hands off control to an Android system activity (camera,
@@ -29,9 +61,9 @@ class AppLockGuard {
     return false;
   }
 
-  /// Called by `AuthGate` when `AppLifecycleState.resumed` arrives so normal
-  /// background locking re-arms immediately after returning from the external
-  /// camera/picker activity.
+  /// Called by `AuthGate` / `ClerkPhoneLockGate` when `AppLifecycleState.resumed`
+  /// arrives so normal background locking re-arms immediately after returning
+  /// from an external camera/picker activity.
   static void notifyAppResumed() {
     if (_suppressDepth == 0) {
       _awaitingResumeAfterExternal = false;

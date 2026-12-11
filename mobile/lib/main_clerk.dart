@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'data/repositories/auth_repository.dart';
 import 'data/repositories/staging_repository.dart';
 import 'data/repositories/vault_repository.dart';
 import 'data/services/crypto_service.dart';
@@ -10,7 +11,9 @@ import 'data/services/ocr_consensus_service.dart';
 import 'data/services/remote_update_service.dart';
 import 'data/services/cloudflare_backend_service.dart';
 import 'data/services/supabase_service.dart';
+import 'ui/core/app_lock_guard.dart';
 import 'ui/core/theme/app_theme.dart';
+import 'ui/features/clerk/clerk_phone_lock.dart';
 import 'ui/features/clerk/clerk_portal_screen.dart';
 import 'ui/features/clerk/clerk_view_model.dart';
 
@@ -73,6 +76,13 @@ Future<void> main() async {
     updateManifestUrl: RemoteUpdateService.defaultClerkManifestUrl,
   );
 
+  var initialLockEnabled = false;
+  try {
+    initialLockEnabled = await localStorageService
+        .isBiometricEnabled()
+        .timeout(const Duration(seconds: 2));
+  } catch (_) {}
+
   runApp(
     TownTreasureClerkApp(
       localStorageService: localStorageService,
@@ -83,6 +93,7 @@ Future<void> main() async {
       duplicateDetectorService: duplicateDetectorService,
       remoteUpdateService: remoteUpdateService,
       clerkViewModel: clerkViewModel,
+      initialLocked: initialLockEnabled,
     ),
   );
 }
@@ -98,6 +109,11 @@ class TownTreasureClerkApp extends StatelessWidget {
     required this.duplicateDetectorService,
     required this.remoteUpdateService,
     required this.clerkViewModel,
+    this.biometricGateway,
+    this.phoneLockController,
+    this.appLockController,
+    this.initialLocked = false,
+    this.autoCheckStartupLock = true,
   });
 
   final LocalStorageService localStorageService;
@@ -108,6 +124,11 @@ class TownTreasureClerkApp extends StatelessWidget {
   final DuplicateDetectorService duplicateDetectorService;
   final RemoteUpdateService remoteUpdateService;
   final ClerkViewModel clerkViewModel;
+  final BiometricGateway? biometricGateway;
+  final ClerkPhoneLockController? phoneLockController;
+  final AppLockController? appLockController;
+  final bool initialLocked;
+  final bool autoCheckStartupLock;
 
   @override
   Widget build(BuildContext context) {
@@ -123,17 +144,67 @@ class TownTreasureClerkApp extends StatelessWidget {
           value: stagingRepository,
         ),
         ChangeNotifierProvider<ClerkViewModel>.value(value: clerkViewModel),
+        if (appLockController != null)
+          ChangeNotifierProvider<AppLockController>.value(
+            value: appLockController!,
+          )
+        else
+          ChangeNotifierProvider<AppLockController>(
+            create: (_) => AppLockController(initialLocked: initialLocked),
+          ),
+        if (phoneLockController != null)
+          ChangeNotifierProvider<ClerkPhoneLockController>.value(
+            value: phoneLockController!,
+          )
+        else
+          ChangeNotifierProvider<ClerkPhoneLockController>(
+            create: (_) => ClerkPhoneLockController(
+              localStorage: localStorageService,
+              biometrics: biometricGateway,
+            ),
+          ),
       ],
-      child: MaterialApp(
-        title: 'Town Treasure Clerk',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(),
-        home: ClerkPortalScreen(
-          viewModel: clerkViewModel,
-          allowOwnerQuickPair: false,
-          standaloneClerkApp: true,
-          updateService: remoteUpdateService,
-          updateManifestUrl: RemoteUpdateService.defaultClerkManifestUrl,
+      child: Consumer2<AppLockController, ClerkPhoneLockController>(
+        builder: (_, lockCtrl, phoneLockCtrl, _) => MaterialApp(
+          title: 'Town Treasure Clerk',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          builder: (ctx, child) {
+            final appChild = child ?? const SizedBox.shrink();
+            return Stack(
+              children: [
+                Offstage(
+                  offstage: lockCtrl.isLocked,
+                  child: appChild,
+                ),
+                if (lockCtrl.isLocked)
+                  Positioned.fill(
+                    child: HeroControllerScope.none(
+                      child: Navigator(
+                        key: ValueKey('clerk_lock_curtain_nav_${lockCtrl.lockEpoch}'),
+                        onGenerateRoute: (_) => MaterialPageRoute<void>(
+                          builder: (_) => ClerkLockScreen(
+                            key: ValueKey('clerk_lock_screen_${lockCtrl.lockEpoch}'),
+                            controller: phoneLockCtrl,
+                            onUnlocked: () => lockCtrl.unlock(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+          home: ClerkPhoneLockGate(
+            autoCheckStartupLock: autoCheckStartupLock,
+            child: ClerkPortalScreen(
+              viewModel: clerkViewModel,
+              allowOwnerQuickPair: false,
+              standaloneClerkApp: true,
+              updateService: remoteUpdateService,
+              updateManifestUrl: RemoteUpdateService.defaultClerkManifestUrl,
+            ),
+          ),
         ),
       ),
     );

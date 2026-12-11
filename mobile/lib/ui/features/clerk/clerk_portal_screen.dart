@@ -16,10 +16,12 @@ import '../../../domain/models/models.dart';
 import '../../core/app_lock_guard.dart';
 import '../../core/client_stamp_scanner_sheet.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_glyph.dart';
 import '../dashboard/update_checker_sheet.dart';
 import '../documents/document_studio_screen.dart';
 import '../documents/pdf_form_filler_screen.dart';
 import '../scanner/docket_scanner_sheet.dart';
+import 'clerk_phone_lock.dart';
 import 'clerk_view_model.dart';
 
 class _ClerkLineRow {
@@ -136,6 +138,7 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
   bool _compactItems = true;
   StagingDocket? _lastSubmittedRecord;
   Timer? _liveDupDebounce;
+  bool _hasPromptedPhoneLock = false;
 
   List<String> get _restaurantOptions {
     final seen = <String>{};
@@ -166,8 +169,86 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
       }
       if (mounted && widget.standaloneClerkApp) {
         unawaited(widget.viewModel.runSilentUpdateCheck());
+        await _maybePromptPhoneLockSetup();
       }
     });
+  }
+
+  ClerkPhoneLockController? _tryReadPhoneLock() {
+    try {
+      return context.read<ClerkPhoneLockController>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  AppLockController? _tryReadAppLock() {
+    try {
+      return context.read<AppLockController>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _maybePromptPhoneLockSetup() async {
+    final lockCtrl = _tryReadPhoneLock();
+    if (lockCtrl == null) return;
+    if (!lockCtrl.isInitialized) {
+      await lockCtrl.initialize();
+    }
+    if (!mounted) return;
+    final appLock = _tryReadAppLock();
+    if (appLock != null && appLock.isLocked) return;
+    if (lockCtrl.shouldPromptSetup && !_hasPromptedPhoneLock) {
+      _hasPromptedPhoneLock = true;
+      await showClerkPhoneLockSetupDialog(context, controller: lockCtrl);
+    }
+  }
+
+  Future<void> _handlePhoneLockAction() async {
+    final lockCtrl = _tryReadPhoneLock();
+    if (lockCtrl == null) return;
+    if (!lockCtrl.isEnabled) {
+      await showClerkPhoneLockSetupDialog(context, controller: lockCtrl);
+      return;
+    }
+    final disable = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(
+          Icons.verified_outlined,
+          color: AppTheme.forestGreen,
+          size: 28,
+        ),
+        title: const Text('Security Phone Lock Active'),
+        content: const Text(
+          'Your phone lock protects this Clerk app whenever you open or resume it. Do you want to turn it off?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Keep Active'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text(
+              'Turn Off',
+              style: TextStyle(color: AppTheme.danger),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (disable == true && mounted) {
+      await lockCtrl.disablePhoneLock();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Clerk security phone lock turned off.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   void _onVmChanged() {
@@ -935,6 +1016,7 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
     final grandTotal = subtotal + del + oth;
 
     final canSend = vm.canSubmitWithToken;
+    final phoneLockCtrl = _tryReadPhoneLock();
 
     return Scaffold(
       backgroundColor: AppTheme.surfaceSage,
@@ -950,7 +1032,7 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
               key: const Key('btn_clerk_doc_studio'),
               tooltip: 'Document Studio',
               onPressed: _openDocumentStudio,
-              icon: const Icon(Icons.edit_document),
+              icon: const Icon(Icons.edit_note),
             ),
             IconButton(
               key: const Key('btn_clerk_pdf_filler'),
@@ -959,6 +1041,22 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
               icon: const Icon(Icons.approval_outlined),
             ),
           ],
+          if (widget.standaloneClerkApp && phoneLockCtrl != null)
+            ListenableBuilder(
+              listenable: phoneLockCtrl,
+              builder: (_, _) => IconButton(
+                key: const Key('btn_clerk_phone_lock'),
+                tooltip: phoneLockCtrl.isEnabled
+                    ? 'Security Phone Lock: Active'
+                    : 'Set Up Security Phone Lock',
+                onPressed: _handlePhoneLockAction,
+                icon: Icon(
+                  phoneLockCtrl.isEnabled
+                      ? Icons.verified_outlined
+                      : Icons.lock_outline,
+                ),
+              ),
+            ),
           if (widget.standaloneClerkApp)
             IconButton(
               key: const Key('btn_clerk_check_updates'),
@@ -1005,6 +1103,75 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
           else
             _buildRoutingBanner(vm),
 
+          if (widget.standaloneClerkApp && phoneLockCtrl != null)
+            ListenableBuilder(
+              listenable: phoneLockCtrl,
+              builder: (_, _) {
+                if (!phoneLockCtrl.isInitialized || phoneLockCtrl.isEnabled) {
+                  return const SizedBox.shrink();
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Container(
+                    key: const Key('card_clerk_phone_lock_banner'),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.sageTint,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: AppTheme.forestGreen.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const AppGlyph(
+                          AppGlyphKind.fingerprint,
+                          size: 22,
+                          color: AppTheme.forestGreenDeep,
+                        ),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Security Phone Lock Off',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                  color: AppTheme.slateInk,
+                                ),
+                              ),
+                              Text(
+                                'Lock with fingerprint or phone PIN to secure dockets & documents.',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppTheme.slateMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          key: const Key('btn_clerk_banner_enable_lock'),
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                          ),
+                          onPressed: _handlePhoneLockAction,
+                          child: const Text('Set Up'),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+
           if (!widget.standaloneClerkApp || canSend) ...[
             const SizedBox(height: 12),
             Card(
@@ -1024,7 +1191,7 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: const Icon(
-                            Icons.workspace_premium_outlined,
+                            Icons.verified_outlined,
                             color: AppTheme.forestGreen,
                             size: 19,
                           ),
@@ -1061,7 +1228,7 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
                           child: FilledButton.icon(
                             key: const Key('btn_clerk_open_doc_studio'),
                             onPressed: _openDocumentStudio,
-                            icon: const Icon(Icons.edit_document, size: 17),
+                            icon: const Icon(Icons.edit_note, size: 17),
                             label: const Text('Document Studio'),
                           ),
                         ),
@@ -1094,7 +1261,7 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
               ),
               child: const Row(
                 children: [
-                  Icon(Icons.lock_clock_outlined, color: AppTheme.warning),
+                  Icon(Icons.lock_outline, color: AppTheme.warning),
                   SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -2078,7 +2245,7 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
                 if (widget.allowOwnerQuickPair)
                   OutlinedButton.icon(
                     onPressed: _isPairing ? null : _quickPairOwner,
-                    icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
+                    icon: const Icon(Icons.auto_awesome_outlined, size: 18),
                     label: const Text('Generate & Pair My Invite'),
                   ),
               ],

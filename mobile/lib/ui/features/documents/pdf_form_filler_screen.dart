@@ -21,6 +21,7 @@ import '../../core/pdf_realistic_stamp.dart';
 import '../../core/stamp_signature_helper.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
+import '../../core/widgets/app_glyph.dart';
 import '../../core/widgets/app_print_helper.dart';
 import '../../core/widgets/print_options_sheet.dart';
 import '../../core/widgets/scoped_text_controllers.dart';
@@ -683,11 +684,9 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
                       leading: CircleAvatar(
                         backgroundColor: AppTheme.sageTint,
                         foregroundColor: AppTheme.forestGreenDeep,
-                        child: Icon(
-                          doc.isPdf
-                              ? Icons.picture_as_pdf_outlined
-                              : Icons.image_outlined,
-                        ),
+                        child: doc.isPdf
+                            ? const Icon(Icons.picture_as_pdf_outlined)
+                            : const AppGlyph(AppGlyphKind.image, size: 20),
                       ),
                       title: Text(
                         doc.title,
@@ -1450,7 +1449,7 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
                       ),
                     );
                   },
-                  icon: const Icon(Icons.visibility_outlined),
+                  icon: const AppGlyph(AppGlyphKind.visibility, size: 18),
                   label: const Text('Preview, Print & Share PDF'),
                 ),
                 const SizedBox(height: 10),
@@ -1562,7 +1561,7 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
                     borderRadius: BorderRadius.circular(18),
                   ),
                   child: const Icon(
-                    Icons.edit_document,
+                    Icons.edit_note,
                     size: 34,
                     color: AppTheme.forestGreen,
                   ),
@@ -1593,7 +1592,7 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
                   child: FilledButton.icon(
                     key: const Key('btn_pdf_filler_pick_file'),
                     onPressed: _pickFileFromPhone,
-                    icon: const Icon(Icons.upload_file_outlined),
+                    icon: const AppGlyph(AppGlyphKind.uploadFile, size: 18),
                     label: const Text('Open PDF or Image from Phone'),
                   ),
                 ),
@@ -1605,7 +1604,7 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
                         key: const Key('btn_pdf_filler_camera'),
                         onPressed: () =>
                             _scanFormFromCamera(source: ImageSource.camera),
-                        icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                        icon: const Icon(Icons.camera_alt_outlined, size: 18),
                         label: const Text('Snap Paper'),
                       ),
                     ),
@@ -1751,7 +1750,7 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
             onPressed: _currentZoom > 1.05
                 ? () => _setZoom(_currentZoom - 0.4)
                 : null,
-            icon: const Icon(Icons.zoom_out, size: 20),
+            icon: const AppGlyph(AppGlyphKind.zoomOut, size: 20),
           ),
           InkWell(
             onTap: _resetZoom,
@@ -1774,7 +1773,7 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
             onPressed: _currentZoom < 2.9
                 ? () => _setZoom(_currentZoom + 0.4)
                 : null,
-            icon: const Icon(Icons.zoom_in, size: 20),
+            icon: const AppGlyph(AppGlyphKind.zoomIn, size: 20),
           ),
         ],
       ),
@@ -2056,7 +2055,7 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
                 onTap: () => _openStampCustomizeSheet(sel),
               ),
             _BarChipButton(
-              icon: Icons.remove,
+              glyph: AppGlyphKind.minus,
               label: 'Smaller',
               onTap: () => _updateSelected((cur) {
                 if (isImage) {
@@ -2085,13 +2084,13 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
             ),
             if (isText)
               _BarChipButton(
-                icon: Icons.format_bold,
+                glyph: AppGlyphKind.bold,
                 label: sel.bold ? 'Bold' : 'Normal',
                 onTap: () => _updateSelected((cur) => cur.copyWith(bold: !cur.bold)),
               ),
             if (!isImage)
               _BarChipButton(
-                icon: Icons.palette_outlined,
+                glyph: AppGlyphKind.palette,
                 label: 'Ink',
                 onTap: () => _updateSelected((cur) {
                   final curIdx = _inkPalette.indexWhere(
@@ -2103,7 +2102,7 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
               ),
             if (sel.kind == PdfOverlayKind.stamp)
               _BarChipButton(
-                icon: Icons.rotate_right,
+                glyph: AppGlyphKind.rotateRight,
                 label: 'Tilt',
                 onTap: () => _updateSelected((cur) {
                   final nextDeg = cur.rotationDeg >= 12.0
@@ -2113,7 +2112,7 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
                 }),
               ),
             _BarChipButton(
-              icon: Icons.copy_outlined,
+              glyph: AppGlyphKind.copy,
               label: 'Copy',
               onTap: _duplicateSelected,
             ),
@@ -2145,13 +2144,13 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
           children: [
             _ToolDockButton(
               key: const Key('tool_pdf_add_text'),
-              icon: Icons.text_fields,
+              glyph: AppGlyphKind.textFields,
               label: 'Text',
               onTap: () => _openTextSheet(),
             ),
             _ToolDockButton(
               key: const Key('tool_pdf_add_check'),
-              icon: Icons.check_box_outlined,
+              icon: Icons.check_circle_outline,
               label: 'Check ✓',
               onTap: _addCheckmark,
             ),
@@ -2164,7 +2163,7 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
             ),
             _ToolDockButton(
               key: const Key('tool_pdf_add_sign'),
-              icon: Icons.draw_outlined,
+              glyph: AppGlyphKind.draw,
               label: 'Sign',
               onTap: _addDirectorSignature,
             ),
@@ -2217,12 +2216,12 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
                 key: const Key('btn_pdf_filler_undo'),
                 tooltip: 'Undo',
                 onPressed: _undo,
-                icon: const Icon(Icons.undo),
+                icon: const AppGlyph(AppGlyphKind.undo, size: 20),
               ),
             IconButton(
               tooltip: 'Open Different File',
               onPressed: _pickFileFromPhone,
-              icon: const Icon(Icons.folder_open_outlined),
+              icon: const AppGlyph(AppGlyphKind.folderOpen, size: 20),
             ),
             Padding(
               padding: const EdgeInsets.only(right: 8),
@@ -2241,7 +2240,7 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
                         height: 14,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.download_done_outlined, size: 17),
+                    : const Icon(Icons.download_outlined, size: 17),
                 label: const Text(
                   'Export',
                   style: TextStyle(fontWeight: FontWeight.w800),
@@ -2580,13 +2579,15 @@ class _OvalStampFramePainter extends CustomPainter {
 class _ToolDockButton extends StatelessWidget {
   const _ToolDockButton({
     super.key,
-    required this.icon,
+    this.icon,
+    this.glyph,
     required this.label,
     required this.onTap,
     this.accent,
-  });
+  }) : assert(icon != null || glyph != null);
 
-  final IconData icon;
+  final IconData? icon;
+  final AppGlyphKind? glyph;
   final String label;
   final VoidCallback onTap;
   final Color? accent;
@@ -2602,7 +2603,9 @@ class _ToolDockButton extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: color, size: 22),
+            glyph != null
+                ? AppGlyph(glyph!, color: color, size: 22)
+                : Icon(icon, color: color, size: 22),
             const SizedBox(height: 2),
             Text(
               label,
@@ -2621,13 +2624,15 @@ class _ToolDockButton extends StatelessWidget {
 
 class _BarChipButton extends StatelessWidget {
   const _BarChipButton({
-    required this.icon,
+    this.icon,
+    this.glyph,
     required this.label,
     required this.onTap,
     this.danger = false,
-  });
+  }) : assert(icon != null || glyph != null);
 
-  final IconData icon;
+  final IconData? icon;
+  final AppGlyphKind? glyph;
   final String label;
   final VoidCallback onTap;
   final bool danger;
@@ -2651,7 +2656,9 @@ class _BarChipButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, color: Colors.white, size: 15),
+              glyph != null
+                  ? AppGlyph(glyph!, color: Colors.white, size: 15)
+                  : Icon(icon, color: Colors.white, size: 15),
               const SizedBox(width: 4),
               Text(
                 label,

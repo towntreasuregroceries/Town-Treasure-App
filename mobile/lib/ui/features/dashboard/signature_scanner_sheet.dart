@@ -11,6 +11,7 @@ import '../../core/app_lock_guard.dart';
 import '../../core/stamp_signature_helper.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
+import '../../core/widgets/app_glyph.dart';
 
 /// Result of thresholding and cropping a scanned signature image.
 class SignatureScanResult {
@@ -424,7 +425,11 @@ class _SignatureScannerSheetState extends State<SignatureScannerSheet> {
           children: [
             Row(
               children: [
-                const Icon(Icons.draw_outlined, color: AppTheme.forestGreen),
+                const AppGlyph(
+                  AppGlyphKind.draw,
+                  size: 22,
+                  color: AppTheme.forestGreen,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -471,8 +476,8 @@ class _SignatureScannerSheetState extends State<SignatureScannerSheet> {
                     Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Icons.gesture_outlined,
+                        AppGlyph(
+                          AppGlyphKind.draw,
                           size: 44,
                           color: AppTheme.slateMuted.withValues(alpha: 0.5),
                         ),
@@ -522,7 +527,7 @@ class _SignatureScannerSheetState extends State<SignatureScannerSheet> {
                     onPressed: _isProcessing || _isSaving
                         ? null
                         : () => _captureAndProcess(ImageSource.camera),
-                    icon: const Icon(Icons.photo_camera_outlined),
+                    icon: const Icon(Icons.camera_alt_outlined),
                     label: const Text('Take Photo'),
                   ),
                 ),

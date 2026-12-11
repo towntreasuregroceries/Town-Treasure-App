@@ -10,6 +10,7 @@ import '../../../data/services/print_service.dart';
 import '../app_lock_guard.dart';
 import '../theme/app_theme.dart';
 import '../user_friendly_error.dart';
+import 'app_glyph.dart';
 
 /// Single rasterized page emitted by [PdfRasterProvider] for in-app viewing.
 class RasterizedPdfPage {
@@ -314,7 +315,11 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
                 color: Colors.white.withValues(alpha: 0.16),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.eco_outlined, color: Colors.white, size: 18),
+              child: const AppGlyph(
+                AppGlyphKind.eco,
+                color: Colors.white,
+                size: 18,
+              ),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -412,7 +417,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
                             _handleSystemPrint();
                           }
                         },
-                  icon: const Icon(Icons.print_outlined, size: 18),
+                  icon: const AppGlyph(AppGlyphKind.print, size: 18),
                   label: const Text('Print'),
                 ),
               ),
@@ -474,7 +479,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
                   onPressed: _currentScale > 0.8
                       ? () => _setZoomScale(_currentScale - 0.5)
                       : null,
-                  icon: const Icon(Icons.zoom_out, size: 20),
+                  icon: const AppGlyph(AppGlyphKind.zoomOut, size: 20),
                 ),
                 InkWell(
                   onTap: isZoomed ? _resetZoom : () => _setZoomScale(1.8),
@@ -501,7 +506,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
                   onPressed: _currentScale < 4.9
                       ? () => _setZoomScale(_currentScale + 0.5)
                       : null,
-                  icon: const Icon(Icons.zoom_in, size: 20),
+                  icon: const AppGlyph(AppGlyphKind.zoomIn, size: 20),
                 ),
               ],
             ),
@@ -737,7 +742,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
                   child: IconButton.filledTonal(
                     tooltip: 'Previous page',
                     onPressed: () => _jumpToPage(_currentPage - 1),
-                    icon: const Icon(Icons.keyboard_arrow_up),
+                    icon: const AppGlyph(AppGlyphKind.arrowUp, size: 20),
                   ),
                 ),
               if (_currentPage < _pages.length - 1)
@@ -747,7 +752,7 @@ class _BrandedPdfViewerScreenState extends State<BrandedPdfViewerScreen> {
                   child: IconButton.filledTonal(
                     tooltip: 'Next page',
                     onPressed: () => _jumpToPage(_currentPage + 1),
-                    icon: const Icon(Icons.keyboard_arrow_down),
+                    icon: const AppGlyph(AppGlyphKind.arrowDown, size: 20),
                   ),
                 ),
             ],

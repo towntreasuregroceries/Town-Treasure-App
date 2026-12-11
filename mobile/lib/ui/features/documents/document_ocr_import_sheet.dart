@@ -9,6 +9,7 @@ import '../../../domain/models/models.dart';
 import '../../core/app_lock_guard.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
+import '../../core/widgets/app_glyph.dart';
 import '../invoices/invoice_formatters.dart';
 import 'document_ocr_converter.dart';
 
@@ -617,7 +618,7 @@ class _DocumentOcrImportSheetState extends State<DocumentOcrImportSheet>
                 tabs: const [
                   Tab(
                     key: Key('tab_doc_ocr_camera'),
-                    icon: Icon(Icons.photo_camera_outlined, size: 17),
+                    icon: Icon(Icons.camera_alt_outlined, size: 17),
                     text: 'Optical Scan (OCR)',
                   ),
                   Tab(
@@ -727,7 +728,7 @@ class _DocumentOcrImportSheetState extends State<DocumentOcrImportSheet>
                   onPressed: _canConfirm
                       ? () => _confirm(insertIntoCurrentDoc: true)
                       : null,
-                  icon: const Icon(Icons.playlist_add, size: 18),
+                  icon: const Icon(Icons.add_circle_outline, size: 18),
                   label: const Text('Insert at Cursor'),
                 ),
                 const SizedBox(width: 8),
@@ -815,7 +816,7 @@ class _DocumentOcrImportSheetState extends State<DocumentOcrImportSheet>
                       key: const Key('btn_doc_ocr_toggle_csv'),
                       onPressed: () =>
                           setState(() => _showCsvBox = !_showCsvBox),
-                      icon: const Icon(Icons.table_rows_outlined, size: 18),
+                      icon: const Icon(Icons.table_view_outlined, size: 18),
                       label: const Text('Paste CSV'),
                     ),
                   ],
@@ -869,7 +870,7 @@ class _DocumentOcrImportSheetState extends State<DocumentOcrImportSheet>
                               child: bytes != null
                                   ? Image.memory(bytes, fit: BoxFit.cover)
                                   : const Center(
-                                      child: Icon(Icons.insert_drive_file),
+                                      child: AppGlyph(AppGlyphKind.document, size: 22),
                                     ),
                             ),
                             Positioned(
@@ -981,7 +982,10 @@ class _DocumentOcrImportSheetState extends State<DocumentOcrImportSheet>
           onChanged: (v) => setState(() => _invoiceQuery = v),
           decoration: const InputDecoration(
             hintText: 'Search invoice # or client name...',
-            prefixIcon: Icon(Icons.search),
+            prefixIcon: Padding(
+              padding: EdgeInsets.all(12),
+              child: AppGlyph(AppGlyphKind.search, size: 18),
+            ),
             isDense: true,
           ),
         ),
@@ -1275,7 +1279,7 @@ class _DocumentOcrImportSheetState extends State<DocumentOcrImportSheet>
       trailing: IconButton(
         key: ValueKey('btn_adjust_staged_item_$index'),
         tooltip: 'Adjust quantity / unit / remarks',
-        icon: const Icon(Icons.tune, size: 18),
+        icon: const AppGlyph(AppGlyphKind.tune, size: 18),
         onPressed: () => _editItemQtyOrUnit(index),
       ),
     );

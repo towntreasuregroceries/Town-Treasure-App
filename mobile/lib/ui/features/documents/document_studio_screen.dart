@@ -12,6 +12,7 @@ import '../../../domain/models/models.dart';
 import '../../core/stamp_signature_helper.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
+import '../../core/widgets/app_glyph.dart';
 import '../../core/widgets/app_print_helper.dart';
 import '../../core/widgets/print_options_sheet.dart';
 import '../../core/widgets/scoped_text_controllers.dart';
@@ -297,7 +298,7 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
                 key: const Key('btn_studio_fill_stamp_pdf'),
                 tooltip: 'Fill, Sign & Stamp PDF',
                 onPressed: _openPdfFormFiller,
-                icon: const Icon(Icons.edit_document),
+                icon: const Icon(Icons.edit_note),
               ),
               IconButton(
                 key: const Key('btn_studio_ocr'),
@@ -311,7 +312,7 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
                 key: const Key('btn_new_blank_branded_doc'),
                 tooltip: 'New Blank Branded Document',
                 onPressed: () => _createFromTemplate(BrandedDocTemplate.blank),
-                icon: const Icon(Icons.note_add_outlined),
+                icon: const Icon(Icons.add_circle_outline),
               ),
             ],
           ),
@@ -348,7 +349,7 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
                       const Row(
                         children: [
                           Icon(
-                            Icons.edit_document,
+                            Icons.edit_note,
                             color: AppTheme.forestGreenDeep,
                             size: 20,
                           ),
@@ -436,8 +437,8 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
                             onPressed: () => _openSmartOcrConverter(
                               initialMode: DocSmartConversionMode.deliveryNote,
                             ),
-                            icon: const Icon(
-                              Icons.local_shipping_outlined,
+                            icon: const AppGlyph(
+                              AppGlyphKind.truck,
                               size: 16,
                             ),
                             label: const Text('Scan -> Delivery Note'),
@@ -467,7 +468,7 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
                                   DocSmartConversionMode.fullEditableDocument,
                             ),
                             icon: const Icon(
-                              Icons.photo_camera_outlined,
+                              Icons.camera_alt_outlined,
                               size: 16,
                             ),
                             label: const Text('Scan Quote / Letter'),
@@ -496,7 +497,7 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
                   children: [
                     _TemplateCard(
                       key: const Key('tpl_blank_doc'),
-                      icon: Icons.insert_drive_file_outlined,
+                      glyph: AppGlyphKind.document,
                       title: 'Blank Page',
                       subtitle: 'Official letterhead',
                       accent: AppTheme.forestGreen,
@@ -506,7 +507,7 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
                     const SizedBox(width: 10),
                     _TemplateCard(
                       key: const Key('tpl_business_letter'),
-                      icon: Icons.mark_email_read_outlined,
+                      glyph: AppGlyphKind.markEmailRead,
                       title: 'Business Letter',
                       subtitle: 'Formal client letter',
                       accent: const Color(0xFF0F3D24),
@@ -517,7 +518,7 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
                     const SizedBox(width: 10),
                     _TemplateCard(
                       key: const Key('tpl_quotation'),
-                      icon: Icons.table_chart_outlined,
+                      icon: Icons.table_view_outlined,
                       title: 'Quotation',
                       subtitle: 'Pricing table & terms',
                       accent: AppTheme.leafGreen,
@@ -527,7 +528,7 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
                     const SizedBox(width: 10),
                     _TemplateCard(
                       key: const Key('tpl_notice_memo'),
-                      icon: Icons.campaign_outlined,
+                      glyph: AppGlyphKind.campaign,
                       title: 'Notice / Memo',
                       subtitle: 'Advisory & bullets',
                       accent: AppTheme.info,
@@ -537,7 +538,7 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
                     const SizedBox(width: 10),
                     _TemplateCard(
                       key: const Key('tpl_delivery_note'),
-                      icon: Icons.local_shipping_outlined,
+                      glyph: AppGlyphKind.truck,
                       title: 'Delivery Note',
                       subtitle: 'Dispatch sign-off',
                       accent: AppTheme.warning,
@@ -553,10 +554,13 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
                 onChanged: (v) => setState(() => _query = v),
                 decoration: InputDecoration(
                   hintText: 'Search letters, quotations, recipients...',
-                  prefixIcon: const Icon(Icons.search),
+                  prefixIcon: const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: AppGlyph(AppGlyphKind.search, size: 18),
+                  ),
                   suffixIcon: _query.isNotEmpty
                       ? IconButton(
-                          icon: const Icon(Icons.clear, size: 18),
+                          icon: const Icon(Icons.close, size: 18),
                           onPressed: () {
                             _searchCtrl.clear();
                             setState(() => _query = '');
@@ -582,8 +586,8 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
                     padding: const EdgeInsets.all(24),
                     child: Column(
                       children: [
-                        const Icon(
-                          Icons.article_outlined,
+                        const AppGlyph(
+                          AppGlyphKind.document,
                           size: 40,
                           color: AppTheme.slateMuted,
                         ),
@@ -631,9 +635,10 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
                                   color: AppTheme.sageTint,
                                   borderRadius: BorderRadius.circular(10),
                                 ),
-                                child: const Icon(
-                                  Icons.description_outlined,
+                                child: const AppGlyph(
+                                  AppGlyphKind.document,
                                   color: AppTheme.forestGreen,
+                                  size: 22,
                                 ),
                               ),
                               const SizedBox(width: 12),
@@ -769,14 +774,16 @@ class _DocumentStudioScreenState extends State<DocumentStudioScreen> {
 class _TemplateCard extends StatelessWidget {
   const _TemplateCard({
     super.key,
-    required this.icon,
+    this.icon,
+    this.glyph,
     required this.title,
     required this.subtitle,
     required this.accent,
     required this.onTap,
-  });
+  }) : assert(icon != null || glyph != null);
 
-  final IconData icon;
+  final IconData? icon;
+  final AppGlyphKind? glyph;
   final String title;
   final String subtitle;
   final Color accent;
@@ -804,7 +811,11 @@ class _TemplateCard extends StatelessWidget {
                     color: accent.withValues(alpha: 0.13),
                     borderRadius: BorderRadius.circular(9),
                   ),
-                  child: Icon(icon, size: 19, color: accent),
+                  child: glyph != null
+                      ? Center(
+                          child: AppGlyph(glyph!, size: 19, color: accent),
+                        )
+                      : Icon(icon, size: 19, color: accent),
                 ),
                 const Spacer(),
                 Text(
@@ -1243,7 +1254,7 @@ class _BrandedDocumentEditorScreenState
                           onPressed: colsCount > 1
                               ? () => setModalState(() => colsCount--)
                               : null,
-                          icon: const Icon(Icons.remove_circle_outline),
+                          icon: const AppGlyph(AppGlyphKind.minus, size: 18),
                         ),
                         Text(
                           '$colsCount',
@@ -1269,7 +1280,7 @@ class _BrandedDocumentEditorScreenState
                           onPressed: rowsCount > 2
                               ? () => setModalState(() => rowsCount--)
                               : null,
-                          icon: const Icon(Icons.remove_circle_outline),
+                          icon: const AppGlyph(AppGlyphKind.minus, size: 18),
                         ),
                         Text(
                           '$rowsCount',
@@ -1615,7 +1626,7 @@ class _BrandedDocumentEditorScreenState
                         color: Colors.white,
                       ),
                     )
-                  : const Icon(Icons.save_outlined),
+                  : const Icon(Icons.check_circle_outline),
             ),
           ),
         ],
@@ -1668,14 +1679,14 @@ class _BrandedDocumentEditorScreenState
                   _RibbonTabPill(
                     key: const Key('ribbon_tab_home'),
                     label: 'Home',
-                    icon: Icons.text_format,
+                    glyph: AppGlyphKind.textFormat,
                     selected: _activeTab == _WordRibbonTab.home,
                     onTap: () => setState(() => _activeTab = _WordRibbonTab.home),
                   ),
                   _RibbonTabPill(
                     key: const Key('ribbon_tab_insert'),
                     label: 'Insert',
-                    icon: Icons.add_box_outlined,
+                    icon: Icons.add_circle_outline,
                     selected: _activeTab == _WordRibbonTab.insert,
                     onTap: () =>
                         setState(() => _activeTab = _WordRibbonTab.insert),
@@ -1683,7 +1694,7 @@ class _BrandedDocumentEditorScreenState
                   _RibbonTabPill(
                     key: const Key('ribbon_tab_layout'),
                     label: 'Layout',
-                    icon: Icons.space_dashboard_outlined,
+                    glyph: AppGlyphKind.layout,
                     selected: _activeTab == _WordRibbonTab.layout,
                     onTap: () =>
                         setState(() => _activeTab = _WordRibbonTab.layout),
@@ -1702,14 +1713,14 @@ class _BrandedDocumentEditorScreenState
                     tooltip: 'Undo',
                     visualDensity: VisualDensity.compact,
                     onPressed: _undoStack.isNotEmpty ? _undo : null,
-                    icon: const Icon(Icons.undo, size: 18),
+                    icon: const AppGlyph(AppGlyphKind.undo, size: 18),
                   ),
                   IconButton(
                     key: const Key('btn_doc_redo'),
                     tooltip: 'Redo',
                     visualDensity: VisualDensity.compact,
                     onPressed: _redoStack.isNotEmpty ? _redo : null,
-                    icon: const Icon(Icons.redo, size: 18),
+                    icon: const AppGlyph(AppGlyphKind.redo, size: 18),
                   ),
                 ],
               ),
@@ -1876,7 +1887,7 @@ class _BrandedDocumentEditorScreenState
                   ),
                   child: const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-                    child: Icon(Icons.text_decrease, size: 15),
+                    child: AppGlyph(AppGlyphKind.textDecrease, size: 15),
                   ),
                 ),
                 Text(
@@ -1895,7 +1906,7 @@ class _BrandedDocumentEditorScreenState
                   ),
                   child: const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-                    child: Icon(Icons.text_increase, size: 15),
+                    child: AppGlyph(AppGlyphKind.textIncrease, size: 15),
                   ),
                 ),
               ],
@@ -1905,7 +1916,7 @@ class _BrandedDocumentEditorScreenState
           // Bold / Italic / Underline
           _RibbonToggleBtn(
             key: const Key('btn_ribbon_bold'),
-            icon: Icons.format_bold,
+            glyph: AppGlyphKind.bold,
             tooltip: 'Bold (selection or block)',
             active: isBold,
             onTap: () => _toggleInlineOrBlockStyle(
@@ -1916,7 +1927,7 @@ class _BrandedDocumentEditorScreenState
           const SizedBox(width: 4),
           _RibbonToggleBtn(
             key: const Key('btn_ribbon_italic'),
-            icon: Icons.format_italic,
+            glyph: AppGlyphKind.italic,
             tooltip: 'Italic (selection or block)',
             active: isItalic,
             onTap: () => _toggleInlineOrBlockStyle(
@@ -1927,7 +1938,7 @@ class _BrandedDocumentEditorScreenState
           const SizedBox(width: 4),
           _RibbonToggleBtn(
             key: const Key('btn_ribbon_underline'),
-            icon: Icons.format_underlined,
+            glyph: AppGlyphKind.underline,
             tooltip: 'Underline (selection or block)',
             active: isUnderline,
             onTap: () => _toggleInlineOrBlockStyle(
@@ -1963,7 +1974,7 @@ class _BrandedDocumentEditorScreenState
           const SizedBox(width: 6),
           // Alignment (Left / Center / Right / Justify)
           _RibbonToggleBtn(
-            icon: Icons.format_align_left,
+            glyph: AppGlyphKind.alignLeft,
             tooltip: 'Align Left',
             active: align == 'left',
             onTap: () => _mutateActiveBlock((b) => b.copyWith(align: 'left')),
@@ -1971,21 +1982,21 @@ class _BrandedDocumentEditorScreenState
           const SizedBox(width: 3),
           _RibbonToggleBtn(
             key: const Key('btn_ribbon_align_center'),
-            icon: Icons.format_align_center,
+            glyph: AppGlyphKind.alignCenter,
             tooltip: 'Center',
             active: align == 'center',
             onTap: () => _mutateActiveBlock((b) => b.copyWith(align: 'center')),
           ),
           const SizedBox(width: 3),
           _RibbonToggleBtn(
-            icon: Icons.format_align_right,
+            glyph: AppGlyphKind.alignRight,
             tooltip: 'Align Right',
             active: align == 'right',
             onTap: () => _mutateActiveBlock((b) => b.copyWith(align: 'right')),
           ),
           const SizedBox(width: 3),
           _RibbonToggleBtn(
-            icon: Icons.format_align_justify,
+            glyph: AppGlyphKind.alignJustify,
             tooltip: 'Justify',
             active: align == 'justify',
             onTap: () =>
@@ -1995,7 +2006,7 @@ class _BrandedDocumentEditorScreenState
           // Bullets & Numbering & Indent
           _RibbonToggleBtn(
             key: const Key('btn_ribbon_bullets'),
-            icon: Icons.format_list_bulleted,
+            glyph: AppGlyphKind.bulletedList,
             tooltip: 'Bulleted List',
             active: kind == 'bullet',
             onTap: () => _mutateActiveBlock(
@@ -2007,7 +2018,7 @@ class _BrandedDocumentEditorScreenState
           const SizedBox(width: 3),
           _RibbonToggleBtn(
             key: const Key('btn_ribbon_numbered'),
-            icon: Icons.format_list_numbered,
+            glyph: AppGlyphKind.numberedList,
             tooltip: 'Numbered List',
             active: kind == 'numbered',
             onTap: () => _mutateActiveBlock(
@@ -2018,7 +2029,7 @@ class _BrandedDocumentEditorScreenState
           ),
           const SizedBox(width: 3),
           _RibbonToggleBtn(
-            icon: Icons.format_indent_decrease,
+            glyph: AppGlyphKind.indentDecrease,
             tooltip: 'Decrease Indent',
             active: false,
             onTap: () => _mutateActiveBlock(
@@ -2027,7 +2038,7 @@ class _BrandedDocumentEditorScreenState
           ),
           const SizedBox(width: 3),
           _RibbonToggleBtn(
-            icon: Icons.format_indent_increase,
+            glyph: AppGlyphKind.indentIncrease,
             tooltip: 'Increase Indent',
             active: false,
             onTap: () => _mutateActiveBlock(
@@ -2070,7 +2081,7 @@ class _BrandedDocumentEditorScreenState
                 fontFamily: _doc.defaultFontFamily,
               ),
             ),
-            icon: const Icon(Icons.notes, size: 16),
+            icon: const AppGlyph(AppGlyphKind.document, size: 16),
             label: const Text('Paragraph'),
           ),
           const SizedBox(width: 6),
@@ -2087,7 +2098,7 @@ class _BrandedDocumentEditorScreenState
                 fontFamily: _doc.defaultFontFamily,
               ),
             ),
-            icon: const Icon(Icons.title, size: 16),
+            icon: const AppGlyph(AppGlyphKind.title, size: 16),
             label: const Text('Heading'),
           ),
           const SizedBox(width: 6),
@@ -2095,7 +2106,7 @@ class _BrandedDocumentEditorScreenState
             key: const Key('btn_insert_table'),
             style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
             onPressed: _openTableDialog,
-            icon: const Icon(Icons.table_chart_outlined, size: 16),
+            icon: const Icon(Icons.table_view_outlined, size: 16),
             label: const Text('Table'),
           ),
           const SizedBox(width: 6),
@@ -2111,7 +2122,7 @@ class _BrandedDocumentEditorScreenState
                 colorHex: '#1B5E20',
               ),
             ),
-            icon: const Icon(Icons.info_outline, size: 16),
+            icon: const Icon(Icons.error_outline, size: 16),
             label: const Text('Callout Box'),
           ),
           const SizedBox(width: 6),
@@ -2125,7 +2136,7 @@ class _BrandedDocumentEditorScreenState
                 kind: 'signatory',
               ),
             ),
-            icon: const Icon(Icons.fact_check_outlined, size: 16),
+            icon: const Icon(Icons.verified_outlined, size: 16),
             label: const Text('Signatory Grid'),
           ),
           const SizedBox(width: 6),
@@ -2135,7 +2146,7 @@ class _BrandedDocumentEditorScreenState
             onPressed: () => _insertBlock(
               BrandedDocBlock(id: AppHelpers.genId(), kind: 'divider'),
             ),
-            icon: const Icon(Icons.horizontal_rule, size: 16),
+            icon: const AppGlyph(AppGlyphKind.horizontalRule, size: 16),
             label: const Text('Divider'),
           ),
           const SizedBox(width: 6),
@@ -2335,14 +2346,14 @@ class _BrandedDocumentEditorScreenState
           FilledButton.icon(
             style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
             onPressed: _openPdfPreview,
-            icon: const Icon(Icons.visibility_outlined, size: 16),
+            icon: const AppGlyph(AppGlyphKind.visibility, size: 16),
             label: const Text('PDF Preview'),
           ),
           const SizedBox(width: 6),
           FilledButton.tonalIcon(
             style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
             onPressed: _openPrintSheet,
-            icon: const Icon(Icons.print_outlined, size: 16),
+            icon: const AppGlyph(AppGlyphKind.print, size: 16),
             label: const Text('Print'),
           ),
           const SizedBox(width: 6),
@@ -2419,9 +2430,10 @@ class _BrandedDocumentEditorScreenState
                           height: 32,
                           width: 32,
                           fit: BoxFit.contain,
-                          errorBuilder: (_, _, _) => const Icon(
-                            Icons.eco,
+                          errorBuilder: (_, _, _) => const AppGlyph(
+                            AppGlyphKind.eco,
                             color: AppTheme.forestGreen,
+                            size: 20,
                           ),
                         ),
                       ),
@@ -3113,7 +3125,7 @@ class _BrandedDocumentEditorScreenState
             child: const Row(
               children: [
                 Icon(
-                  Icons.fact_check_outlined,
+                  Icons.verified_outlined,
                   size: 15,
                   color: AppTheme.forestGreen,
                 ),
@@ -3307,18 +3319,21 @@ class _RibbonTabPill extends StatelessWidget {
   const _RibbonTabPill({
     super.key,
     required this.label,
-    required this.icon,
+    this.icon,
+    this.glyph,
     required this.selected,
     required this.onTap,
-  });
+  }) : assert(icon != null || glyph != null);
 
   final String label;
-  final IconData icon;
+  final IconData? icon;
+  final AppGlyphKind? glyph;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final fg = selected ? Colors.white : AppTheme.slateInk;
     return Padding(
       padding: const EdgeInsets.only(right: 4),
       child: InkWell(
@@ -3333,18 +3348,16 @@ class _RibbonTabPill extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                icon,
-                size: 15,
-                color: selected ? Colors.white : AppTheme.slateInk,
-              ),
+              glyph != null
+                  ? AppGlyph(glyph!, size: 15, color: fg)
+                  : Icon(icon, size: 15, color: fg),
               const SizedBox(width: 5),
               Text(
                 label,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: selected ? Colors.white : AppTheme.slateInk,
+                  color: fg,
                 ),
               ),
             ],
@@ -3358,19 +3371,22 @@ class _RibbonTabPill extends StatelessWidget {
 class _RibbonToggleBtn extends StatelessWidget {
   const _RibbonToggleBtn({
     super.key,
-    required this.icon,
+    this.icon,
+    this.glyph,
     required this.tooltip,
     required this.active,
     required this.onTap,
-  });
+  }) : assert(icon != null || glyph != null);
 
-  final IconData icon;
+  final IconData? icon;
+  final AppGlyphKind? glyph;
   final String tooltip;
   final bool active;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final fg = active ? AppTheme.forestGreenDeep : AppTheme.slateInk;
     return Tooltip(
       message: tooltip,
       child: InkWell(
@@ -3388,11 +3404,9 @@ class _RibbonToggleBtn extends StatelessWidget {
               color: active ? AppTheme.forestGreen : AppTheme.borderSubtle,
             ),
           ),
-          child: Icon(
-            icon,
-            size: 17,
-            color: active ? AppTheme.forestGreenDeep : AppTheme.slateInk,
-          ),
+          child: glyph != null
+              ? Center(child: AppGlyph(glyph!, size: 17, color: fg))
+              : Icon(icon, size: 17, color: fg),
         ),
       ),
     );

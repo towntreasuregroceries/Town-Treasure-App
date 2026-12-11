@@ -14,10 +14,14 @@ import 'package:town_treasure_groceries/data/services/crypto_service.dart';
 import 'package:town_treasure_groceries/data/services/duplicate_detector_service.dart';
 import 'package:town_treasure_groceries/data/services/local_storage_service.dart';
 import 'package:town_treasure_groceries/data/services/ocr_consensus_service.dart';
+import 'package:town_treasure_groceries/data/services/remote_update_service.dart';
 import 'package:town_treasure_groceries/data/services/supabase_service.dart';
 import 'package:town_treasure_groceries/domain/models/models.dart';
+import 'package:town_treasure_groceries/main_clerk.dart';
+import 'package:town_treasure_groceries/ui/core/app_lock_guard.dart';
 import 'package:town_treasure_groceries/ui/core/latest_update_notes.dart';
 import 'package:town_treasure_groceries/ui/core/theme/app_theme.dart';
+import 'package:town_treasure_groceries/ui/features/clerk/clerk_phone_lock.dart';
 import 'package:town_treasure_groceries/ui/features/clerk/clerk_portal_screen.dart';
 import 'package:town_treasure_groceries/ui/features/clerk/clerk_view_model.dart';
 import 'package:town_treasure_groceries/ui/features/dashboard/dashboard_screen.dart';
@@ -85,14 +89,23 @@ class _FakeNotifications
 }
 
 class _FakeBiometrics implements BiometricGateway {
-  @override
-  Future<bool> authenticate({required String localizedReason}) async => true;
+  _FakeBiometrics({this.supported = false, this.authResult = true});
+
+  bool supported;
+  bool authResult;
+  int authCalls = 0;
 
   @override
-  Future<bool> canCheckBiometrics() async => false;
+  Future<bool> authenticate({required String localizedReason}) async {
+    authCalls++;
+    return authResult;
+  }
 
   @override
-  Future<bool> isDeviceSupported() async => false;
+  Future<bool> canCheckBiometrics() async => supported;
+
+  @override
+  Future<bool> isDeviceSupported() async => supported;
 }
 
 class _PairingFakeSupabaseGateway extends FakeSupabaseGateway {
@@ -518,9 +531,9 @@ void main() {
       },
     );
 
-    test('LatestUpdateNotes reflects Update #12 without internal vendor strings',
+    test('LatestUpdateNotes reflects Update #13 without internal vendor strings',
         () {
-      expect(LatestUpdateNotes.updateId, '1.2.19-u12');
+      expect(LatestUpdateNotes.updateId, '1.2.19-u13');
       expect(LatestUpdateNotes.highlights.length, 3);
       final combined = [
         LatestUpdateNotes.versionLabel,
@@ -532,5 +545,142 @@ void main() {
       expect(combined, isNot(contains('supabase')));
       expect(combined, isNot(contains('gemini')));
     });
+  });
+
+  group('Clerk Security Phone Lock', () {
+    testWidgets(
+      'Prompts Clerk to set up Phone Lock on first open, locks on startup & background resume, and unlocks with Phone Lock',
+      (tester) async {
+        final storage = _InMemoryLocalStorage();
+        final supabase = _PairingFakeSupabaseGateway();
+        final vault = VaultRepository(
+          cryptoService: CryptoService(),
+          localStorage: storage,
+          supabase: supabase,
+          syncDebounceDuration: const Duration(milliseconds: 10),
+        );
+        addTearDown(vault.dispose);
+        final staging = StagingRepository(
+          supabase: supabase,
+          localStorage: storage,
+          vaultRepository: vault,
+        );
+        final clerkVm = ClerkViewModel(
+          stagingRepository: staging,
+          vaultRepository: vault,
+          supabase: supabase,
+          localStorage: storage,
+          ocrService: OcrConsensusService(),
+          duplicateDetector: DuplicateDetectorService(),
+        );
+        addTearDown(clerkVm.dispose);
+
+        final biometrics = _FakeBiometrics(supported: true, authResult: true);
+        final lockCtrl = ClerkPhoneLockController(
+          localStorage: storage,
+          biometrics: biometrics,
+        );
+        addTearDown(lockCtrl.dispose);
+        final appLockCtrl = AppLockController();
+        addTearDown(appLockCtrl.dispose);
+
+        await tester.pumpWidget(
+          TownTreasureClerkApp(
+            localStorageService: storage,
+            supabaseService: supabase,
+            vaultRepository: vault,
+            stagingRepository: staging,
+            ocrService: OcrConsensusService(),
+            duplicateDetectorService: DuplicateDetectorService(),
+            remoteUpdateService: RemoteUpdateService(),
+            clerkViewModel: clerkVm,
+            biometricGateway: biometrics,
+            phoneLockController: lockCtrl,
+            appLockController: appLockCtrl,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // First-time prompt dialog appears automatically when not configured.
+        expect(
+          find.byKey(const Key('dialog_clerk_setup_phone_lock')),
+          findsOneWidget,
+        );
+        expect(find.text('Set Up Security Phone Lock'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('btn_clerk_setup_phone_lock')));
+        await tester.pumpAndSettle();
+
+        expect(biometrics.authCalls, 1);
+        expect(lockCtrl.isEnabled, isTrue);
+        expect(await storage.isBiometricEnabled(), isTrue);
+
+        // Android delivers resumed when the biometric prompt closes, clearing the handoff window.
+        AppLockGuard.notifyAppResumed();
+        await tester.pumpAndSettle();
+
+        // Valid Flutter lifecycle transition: resumed -> inactive -> hidden -> paused.
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        expect(appLockCtrl.isLocked, isTrue);
+
+        // Resuming from background shows ClerkLockScreen cleanly before Portal.
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('btn_clerk_quick_unlock')),
+          findsOneWidget,
+        );
+        expect(find.text('Town Treasure Clerk Locked'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('btn_clerk_quick_unlock')));
+        await tester.pumpAndSettle();
+
+        expect(biometrics.authCalls, 2);
+        expect(find.byKey(const Key('btn_clerk_quick_unlock')), findsNothing);
+
+        // Cold restart with phone lock already enabled starts locked.
+        final lockCtrl2 = ClerkPhoneLockController(
+          localStorage: storage,
+          biometrics: biometrics,
+        );
+        addTearDown(lockCtrl2.dispose);
+        final appLockCtrl2 = AppLockController(initialLocked: true);
+        addTearDown(appLockCtrl2.dispose);
+
+        await tester.pumpWidget(
+          TownTreasureClerkApp(
+            key: const Key('clerk_cold_restart_app'),
+            localStorageService: storage,
+            supabaseService: supabase,
+            vaultRepository: vault,
+            stagingRepository: staging,
+            ocrService: OcrConsensusService(),
+            duplicateDetectorService: DuplicateDetectorService(),
+            remoteUpdateService: RemoteUpdateService(),
+            clerkViewModel: clerkVm,
+            biometricGateway: biometrics,
+            phoneLockController: lockCtrl2,
+            appLockController: appLockCtrl2,
+            initialLocked: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('btn_clerk_quick_unlock')),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }

@@ -641,7 +641,7 @@ class _AppShellState extends State<AppShell> {
                   ),
                 );
               },
-              icon: const Icon(Icons.merge_type),
+              icon: const Icon(Icons.playlist_add_check_outlined),
               label: const Text('Merge Missing Data'),
             ),
         ],
@@ -884,7 +884,7 @@ class _AppShellState extends State<AppShell> {
                 leading: const CircleAvatar(
                   backgroundColor: AppTheme.successSurface,
                   foregroundColor: AppTheme.forestGreenDeep,
-                  child: Icon(Icons.edit_document),
+                  child: Icon(Icons.edit_note),
                 ),
                 title: const Text('Fill, Sign & Stamp PDF'),
                 subtitle: const Text(
@@ -1310,7 +1310,7 @@ class _MoreHubScreen extends StatelessWidget {
                     const Divider(height: 1),
                     _MoreTile(
                       key: const Key('more_fill_stamp_pdf'),
-                      icon: Icons.edit_document,
+                      icon: Icons.edit_note,
                       title: 'Fill, Sign & Stamp PDF',
                       subtitle:
                           'Fill any PDF form, tick boxes, add company stamp & sign',
@@ -1371,7 +1371,7 @@ class _MoreHubScreen extends StatelessWidget {
                     const Divider(height: 1),
                     _MoreTile(
                       key: const Key('more_legacy_web_sync'),
-                      icon: Icons.cloud_sync_outlined,
+                      icon: Icons.sync,
                       title: 'Check & Merge Old Web App Data',
                       subtitle:
                           'Recover any missing invoices from the old web app safely',

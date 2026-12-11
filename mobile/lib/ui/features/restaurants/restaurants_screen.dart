@@ -712,7 +712,7 @@ class _RestaurantEditorSheetState extends State<_RestaurantEditorSheet> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        icon: const Icon(Icons.block, color: AppTheme.danger, size: 32),
+        icon: const Icon(Icons.cancel_outlined, color: AppTheme.danger, size: 32),
         title: const Text('Company KRA PIN Required'),
         content: Text(
           'PIN "$pin" starts with "A", which is an Individual (Personal) KRA PIN.\n\n'

@@ -416,11 +416,11 @@ class _DocketScannerSheetState extends State<DocketScannerSheet>
                   indicatorColor: AppTheme.forestGreen,
                   tabs: const [
                     Tab(
-                      icon: Icon(Icons.photo_camera_outlined, size: 18),
+                      icon: Icon(Icons.camera_alt_outlined, size: 18),
                       text: 'Photo Scanner',
                     ),
                     Tab(
-                      icon: Icon(Icons.table_chart_outlined, size: 18),
+                      icon: Icon(Icons.table_view_outlined, size: 18),
                       text: 'CSV Import',
                     ),
                   ],
@@ -542,7 +542,7 @@ class _DocketScannerSheetState extends State<DocketScannerSheet>
                     child: Column(
                       children: [
                         const Icon(
-                          Icons.add_a_photo_outlined,
+                          Icons.camera_alt_outlined,
                           size: 40,
                           color: AppTheme.forestGreen,
                         ),
@@ -612,12 +612,12 @@ class _DocketScannerSheetState extends State<DocketScannerSheet>
                             children: [
                               TextButton.icon(
                                 onPressed: _pickFromCamera,
-                                icon: const Icon(Icons.add_a_photo_outlined, size: 16),
+                                icon: const Icon(Icons.camera_alt_outlined, size: 16),
                                 label: const Text('+ Camera'),
                               ),
                               TextButton.icon(
                                 onPressed: _pickFromGallery,
-                                icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
+                                icon: const Icon(Icons.photo_library_outlined, size: 16),
                                 label: const Text('+ Gallery'),
                               ),
                               TextButton.icon(
@@ -662,7 +662,7 @@ class _DocketScannerSheetState extends State<DocketScannerSheet>
                                 else
                                   const Center(
                                     child: Icon(
-                                      Icons.receipt_outlined,
+                                      Icons.receipt_long_outlined,
                                       color: AppTheme.slateMuted,
                                     ),
                                   ),
@@ -1051,7 +1051,7 @@ class _DocketScannerSheetState extends State<DocketScannerSheet>
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   onPressed: _parseCsvText,
-                  icon: const Icon(Icons.playlist_add_check_outlined),
+                  icon: const Icon(Icons.verified_outlined),
                   label: const Text('Parse CSV Rows'),
                 ),
               ],
