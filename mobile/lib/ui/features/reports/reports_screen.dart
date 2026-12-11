@@ -635,6 +635,13 @@ class _ReportsScreenState extends State<ReportsScreen>
                   value: '(KES ${ReportsViewModel.formatMoney(pnl.cogs)})',
                   valueColor: AppTheme.danger,
                 ),
+                if (pnl.operationsCost > 0)
+                  _PnlLine(
+                    label: 'Less: Operation Costs',
+                    value:
+                        '(KES ${ReportsViewModel.formatMoney(pnl.operationsCost)})',
+                    valueColor: AppTheme.danger,
+                  ),
                 const Divider(height: 16),
                 _PnlLine(
                   label: 'Gross Profit',
@@ -928,25 +935,42 @@ class _ReportsScreenState extends State<ReportsScreen>
                       color: AppTheme.forestGreen,
                     ),
                     _MetricTile(
-                      label: 'Total Cost',
+                      label: report.isProduct ? 'Total Cost' : 'Produce Cost',
                       value: 'KES ${ReportsViewModel.formatMoney(report.totalBuy)}',
                       color: AppTheme.danger,
                     ),
+                    if (!report.isProduct)
+                      _MetricTile(
+                        label: 'Operation Cost',
+                        value:
+                            'KES ${ReportsViewModel.formatMoney(report.operationsCost)}',
+                        color: AppTheme.warning,
+                      ),
                     _MetricTile(
-                      label: report.isGeneral ? 'Gross Profit' : 'Profit',
+                      label: report.isProduct ? 'Profit' : 'Gross Profit',
                       value:
                           'KES ${ReportsViewModel.formatMoney(report.totalProfit)}',
                       color: report.totalProfit >= 0
                           ? AppTheme.forestGreen
                           : AppTheme.danger,
                     ),
-                    if (report.isGeneral) ...[
+                    if (!report.isProduct) ...[
                       _MetricTile(
                         label: 'Expenses',
                         value:
                             'KES ${ReportsViewModel.formatMoney(report.totalExpenses)}',
                         color: AppTheme.danger,
                       ),
+                      _MetricTile(
+                        label: 'Net Profit',
+                        value:
+                            'KES ${ReportsViewModel.formatMoney(report.netProfit)}',
+                        color: report.netProfit >= 0
+                            ? AppTheme.forestGreen
+                            : AppTheme.danger,
+                      ),
+                    ],
+                    if (report.isGeneral) ...[
                       _MetricTile(
                         label: 'Capital In',
                         value:
@@ -964,6 +988,86 @@ class _ReportsScreenState extends State<ReportsScreen>
                     ],
                   ],
                 ),
+                if (!report.isProduct) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    key: const Key('report_profit_formula_box'),
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceSage,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: AppTheme.slateMuted.withValues(alpha: 0.2),
+                      ),
+                    ),
+                    child: Text(
+                      'Gross Profit (KES ${ReportsViewModel.formatMoney(report.totalProfit)} after KES ${ReportsViewModel.formatMoney(report.operationsCost)} ops cost) '
+                      '− Expenses (KES ${ReportsViewModel.formatMoney(report.totalExpenses)}) '
+                      '= Net Profit KES ${ReportsViewModel.formatMoney(report.netProfit)}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.slateInk,
+                      ),
+                    ),
+                  ),
+                ],
+                if (!report.isProduct && report.expensesByCategory.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Expenses by Category',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final cat in report.expensesByCategory)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        ReportsViewModel.getExpenseCategoryLabel(cat.category),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text('${cat.count} ${cat.count == 1 ? 'entry' : 'entries'}'),
+                      trailing: Text(
+                        'KES ${ReportsViewModel.formatMoney(cat.total)}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.danger,
+                        ),
+                      ),
+                    ),
+                ],
+                if (!report.isProduct && report.expenseItems.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Expenses (${report.expenseItems.length})',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final exp in report.expenseItems.take(25))
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        exp.desc,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        '${ReportsViewModel.formatDate(exp.date)} · ${ReportsViewModel.getExpenseCategoryLabel(exp.category)}',
+                      ),
+                      trailing: Text(
+                        'KES ${ReportsViewModel.formatMoney(exp.amount)}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.danger,
+                        ),
+                      ),
+                    ),
+                ],
                 if (report.byRestaurant.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   const Text(

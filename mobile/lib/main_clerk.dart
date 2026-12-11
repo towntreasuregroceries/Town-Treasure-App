@@ -40,6 +40,11 @@ Future<void> main() async {
     localStorage: localStorageService,
     supabase: supabaseService,
   );
+  try {
+    await vaultRepository
+        .loadFromLocalCache()
+        .timeout(const Duration(seconds: 4));
+  } catch (_) {}
   final stagingRepository = StagingRepository(
     supabase: supabaseService,
     localStorage: localStorageService,

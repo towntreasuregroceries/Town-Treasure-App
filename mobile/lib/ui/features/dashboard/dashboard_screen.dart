@@ -872,6 +872,9 @@ class _KpiGrid extends StatelessWidget {
         : (metrics.thisMonthMarginPercent != null
             ? '${metrics.thisMonthMarginPercent!.toStringAsFixed(1)}% margin'
             : 'No margin data yet');
+    final profitSubtitle = (!hideBalances && metrics.thisMonthExpenses > 0)
+        ? 'Gross ${DashboardViewModel.formatMoneyOrMask(metrics.thisMonthGrossProfit, hidden: false)} − Exp ${DashboardViewModel.formatMoneyOrMask(metrics.thisMonthExpenses, hidden: false)} · $marginText'
+        : marginText;
     final pendingAmt = DashboardViewModel.formatMoneyOrMask(
       metrics.pendingBillsAmount,
       hidden: hideBalances,
@@ -897,7 +900,7 @@ class _KpiGrid extends StatelessWidget {
         title: 'Net Profit',
         value:
             'KES ${DashboardViewModel.formatMoneyOrMask(metrics.thisMonthProfit, hidden: hideBalances)}',
-        subtitle: marginText,
+        subtitle: profitSubtitle,
         icon: Icons.account_balance_wallet_outlined,
         accentColor: metrics.thisMonthProfit >= 0
             ? AppTheme.leafGreen
@@ -1639,6 +1642,91 @@ class _ExecutiveHeroCard extends StatelessWidget {
               ),
             ),
           const SizedBox(height: 12),
+          Container(
+            key: const Key('hero_profit_breakdown_strip'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.12),
+              ),
+            ),
+            child: isLoading
+                ? const Row(
+                    children: [
+                      Expanded(
+                        child: ShimmerBox(
+                          width: 72,
+                          height: 28,
+                          borderRadius: 6,
+                          onDark: true,
+                        ),
+                      ),
+                      SizedBox(width: 12),
+                      Expanded(
+                        child: ShimmerBox(
+                          width: 72,
+                          height: 28,
+                          borderRadius: 6,
+                          onDark: true,
+                        ),
+                      ),
+                      SizedBox(width: 12),
+                      Expanded(
+                        child: ShimmerBox(
+                          width: 72,
+                          height: 28,
+                          borderRadius: 6,
+                          onDark: true,
+                        ),
+                      ),
+                    ],
+                  )
+                : IntrinsicHeight(
+                    child: Row(
+                      children: [
+                        _HeroStatCell(
+                          key: const Key('hero_stat_gross_profit'),
+                          label: metrics.thisMonthOperationsCost > 0
+                              ? 'GROSS (AFTER OPS)'
+                              : 'GROSS PROFIT',
+                          value:
+                              'KES ${DashboardViewModel.formatMoneyOrMask(metrics.thisMonthGrossProfit, hidden: hideBalances)}',
+                          valueColor: const Color(0xFFDCFCE7),
+                        ),
+                        VerticalDivider(
+                          width: 16,
+                          thickness: 1,
+                          color: Colors.white.withValues(alpha: 0.14),
+                        ),
+                        _HeroStatCell(
+                          key: const Key('hero_stat_expenses'),
+                          label: '− EXPENSES',
+                          value:
+                              'KES ${DashboardViewModel.formatMoneyOrMask(metrics.thisMonthExpenses, hidden: hideBalances)}',
+                          valueColor: const Color(0xFFFDE68A),
+                          onTap: onOpenExpenses,
+                        ),
+                        VerticalDivider(
+                          width: 16,
+                          thickness: 1,
+                          color: Colors.white.withValues(alpha: 0.14),
+                        ),
+                        _HeroStatCell(
+                          key: const Key('hero_stat_net_profit'),
+                          label: '= NET PROFIT',
+                          value:
+                              'KES ${DashboardViewModel.formatMoneyOrMask(metrics.thisMonthProfit, hidden: hideBalances)}',
+                          valueColor: metrics.thisMonthProfit >= 0
+                              ? const Color(0xFF86EFAC)
+                              : const Color(0xFFFCA5A5),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 12),
           ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: LinearProgressIndicator(
@@ -1682,6 +1770,69 @@ class _ExecutiveHeroCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _HeroStatCell extends StatelessWidget {
+  const _HeroStatCell({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.valueColor,
+    this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final Color valueColor;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final child = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 9,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.4,
+            color: Colors.white.withValues(alpha: 0.72),
+          ),
+        ),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: valueColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ],
+    );
+
+    return Expanded(
+      child: onTap == null
+          ? child
+          : InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 1),
+                child: child,
+              ),
+            ),
     );
   }
 }
@@ -1761,9 +1912,11 @@ class _ExecutivePulseRow extends StatelessWidget {
 
     final expRatioLabel = hideBalances
         ? 'Amounts hidden'
-        : (metrics.thisMonthRevenue > 0
-            ? '${((metrics.thisMonthExpenses / metrics.thisMonthRevenue) * 100).toStringAsFixed(1)}% of revenue'
-            : 'Recorded this month');
+        : (metrics.thisMonthOperationsCost > 0
+            ? '+ Ops KES ${DashboardViewModel.formatMoneyOrMask(metrics.thisMonthOperationsCost, hidden: false)}'
+            : (metrics.thisMonthRevenue > 0
+                ? '${((metrics.thisMonthExpenses / metrics.thisMonthRevenue) * 100).toStringAsFixed(1)}% of revenue'
+                : 'Recorded this month'));
 
     return Card(
       key: const Key('dev_executive_pulse_row'),
@@ -1850,7 +2003,7 @@ class _ExecutivePulseRow extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text(
-                            'OPERATING COSTS',
+                            'EXPENSES',
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w700,

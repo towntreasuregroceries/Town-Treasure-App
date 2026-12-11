@@ -24,6 +24,7 @@ import '../../core/user_friendly_error.dart';
 import '../../core/widgets/app_print_helper.dart';
 import '../../core/widgets/print_options_sheet.dart';
 import '../../core/widgets/scoped_text_controllers.dart';
+import '../dashboard/signature_scanner_sheet.dart';
 
 /// Type of interactive annotation placed onto a PDF form page.
 enum PdfOverlayKind {
@@ -1224,11 +1225,41 @@ class _PdfFormFillerScreenState extends State<PdfFormFillerScreen> {
       await _loadBrandAssets();
     }
     if (_signaturePng == null || _signaturePng!.isEmpty) {
-      _showSnack(
-        'No saved signature found yet. Save your signature once under More -> Signature.',
-        color: AppTheme.warning,
+      if (!mounted) return;
+      final vault = _tryVault();
+      final saved = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: AppTheme.surfaceCard,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        builder: (_) => SignatureScannerSheet(
+          initialSignatureUri: vault?.settings.signature,
+          onSaveSignature: (dataUri) async {
+            if (vault != null) {
+              await vault.setSettings(
+                vault.settings.copyWith(
+                  signature: dataUri,
+                  clearSignature: dataUri == null || dataUri.isEmpty,
+                ),
+              );
+            }
+            if (!mounted) return;
+            setState(() {
+              _signaturePng = (dataUri != null && dataUri.trim().isNotEmpty)
+                  ? StampSignatureHelper.prepareSignaturePng(dataUri)
+                  : null;
+            });
+          },
+        ),
       );
-      return;
+      if (saved != true ||
+          !mounted ||
+          _signaturePng == null ||
+          _signaturePng!.isEmpty) {
+        return;
+      }
     }
     _pushUndoSnapshot();
     final next = PdfFormOverlay(

@@ -34,6 +34,7 @@ class MonthlyPnLData {
     required this.prevRevenue,
     required this.revenueChangePct,
     required this.cogs,
+    this.operationsCost = 0,
     required this.grossProfit,
     required this.grossMarginPct,
     required this.expensesByCategory,
@@ -50,6 +51,7 @@ class MonthlyPnLData {
   final double prevRevenue;
   final double? revenueChangePct;
   final double cogs;
+  final double operationsCost;
   final double grossProfit;
   final double? grossMarginPct;
   final List<MapEntry<String, double>> expensesByCategory;
@@ -180,7 +182,9 @@ class GeneratedReportData {
     required this.targetLabel,
     this.totalSell = 0,
     this.totalBuy = 0,
+    this.operationsCost = 0,
     this.totalProfit = 0,
+    this.netProfit = 0,
     this.paidTotal = 0,
     this.pendingTotal = 0,
     this.totalExpenses = 0,
@@ -202,7 +206,9 @@ class GeneratedReportData {
   final String targetLabel;
   final double totalSell;
   final double totalBuy;
+  final double operationsCost;
   final double totalProfit;
+  final double netProfit;
   final double paidTotal;
   final double pendingTotal;
   final double totalExpenses;
@@ -567,7 +573,9 @@ class ReportsViewModel extends ChangeNotifier {
     final revenue = invs.fold<double>(0, (s, i) => s + i.totalSell);
     final prevRevenue = prevInvs.fold<double>(0, (s, i) => s + i.totalSell);
     final cogs = invs.fold<double>(0, (s, i) => s + i.totalBuy);
-    final grossProfit = revenue - cogs;
+    final operationsCost =
+        invs.fold<double>(0, (s, i) => s + i.deliveryCost + i.otherCost);
+    final grossProfit = revenue - cogs - operationsCost;
 
     final exps = _vault.expenses
         .where((e) => e.type == 'expense' && e.date.startsWith(month))
@@ -599,6 +607,7 @@ class ReportsViewModel extends ChangeNotifier {
       prevRevenue: prevRevenue,
       revenueChangePct: revChangePct,
       cogs: cogs,
+      operationsCost: operationsCost,
       grossProfit: grossProfit,
       grossMarginPct: revenue > 0 ? (grossProfit / revenue) * 100 : null,
       expensesByCategory: sortedCats,
@@ -837,6 +846,8 @@ class ReportsViewModel extends ChangeNotifier {
 
     final totalSell = invs.fold<double>(0, (s, i) => s + i.totalSell);
     final totalBuy = invs.fold<double>(0, (s, i) => s + i.totalBuy);
+    final operationsCost =
+        invs.fold<double>(0, (s, i) => s + i.deliveryCost + i.otherCost);
     final totalProfit = invs.fold<double>(0, (s, i) => s + i.profit);
     final paidTotal = invs
         .fold<double>(0, (s, i) => s + i.effectivePaidAmount);
@@ -844,38 +855,45 @@ class ReportsViewModel extends ChangeNotifier {
         .fold<double>(0, (s, i) => s + i.balanceDue);
 
     final isGeneral = type == 'general';
-    var filteredExpenses = <Expense>[];
-    if (isGeneral) {
-      filteredExpenses = List<Expense>.from(_vault.expenses);
-      if (from.isNotEmpty) {
-        final fKey = AppHelpers.appDateKey(from);
-        filteredExpenses = filteredExpenses
-            .where((e) => AppHelpers.appDateKey(e.date).compareTo(fKey) >= 0)
-            .toList();
-      }
-      if (to.isNotEmpty) {
-        final tKey = AppHelpers.appDateKey(to);
-        filteredExpenses = filteredExpenses
-            .where((e) => AppHelpers.appDateKey(e.date).compareTo(tKey) <= 0)
-            .toList();
-      }
-      filteredExpenses.sort(
-        (a, b) => AppHelpers.appDateKey(a.date)
-            .compareTo(AppHelpers.appDateKey(b.date)),
-      );
+    final invIds = invs.map((i) => i.id).toSet();
+    final includeAllPeriodExpenses =
+        isGeneral || (type == 'restaurant' && (restaurantId == null || restaurantId.isEmpty));
+    var filteredExpenses = List<Expense>.from(_vault.expenses);
+    if (from.isNotEmpty) {
+      final fKey = AppHelpers.appDateKey(from);
+      filteredExpenses = filteredExpenses
+          .where((e) => AppHelpers.appDateKey(e.date).compareTo(fKey) >= 0)
+          .toList();
     }
+    if (to.isNotEmpty) {
+      final tKey = AppHelpers.appDateKey(to);
+      filteredExpenses = filteredExpenses
+          .where((e) => AppHelpers.appDateKey(e.date).compareTo(tKey) <= 0)
+          .toList();
+    }
+    if (!includeAllPeriodExpenses) {
+      filteredExpenses = filteredExpenses
+          .where((e) => e.invId != null && invIds.contains(e.invId))
+          .toList();
+    }
+    filteredExpenses.sort(
+      (a, b) => AppHelpers.appDateKey(a.date)
+          .compareTo(AppHelpers.appDateKey(b.date)),
+    );
 
     final expenseItems =
         filteredExpenses.where((e) => e.type == 'expense').toList();
-    final capitalItems =
-        filteredExpenses.where((e) => e.type == 'capital').toList();
+    final capitalItems = isGeneral
+        ? filteredExpenses.where((e) => e.type == 'capital').toList()
+        : const <Expense>[];
     final totalExpenses =
         expenseItems.fold<double>(0, (s, e) => s + e.amount);
     final totalCapital =
         capitalItems.fold<double>(0, (s, e) => s + e.amount);
+    final netProfit = totalProfit - totalExpenses;
     final netPosition = isGeneral
-        ? (totalCapital + paidTotal - totalBuy - totalExpenses)
-        : (paidTotal - totalBuy);
+        ? (totalCapital + paidTotal - totalBuy - operationsCost - totalExpenses)
+        : (paidTotal - totalBuy - operationsCost - totalExpenses);
 
     final byRestMap = <String, ({double sell, double buy, double profit, int count})>{};
     for (final inv in invs) {
@@ -929,7 +947,9 @@ class ReportsViewModel extends ChangeNotifier {
       targetLabel: targetLabel,
       totalSell: totalSell,
       totalBuy: totalBuy,
+      operationsCost: operationsCost,
       totalProfit: totalProfit,
+      netProfit: netProfit,
       paidTotal: paidTotal,
       pendingTotal: pendingTotal,
       totalExpenses: totalExpenses,
@@ -1091,22 +1111,31 @@ class ReportsViewModel extends ChangeNotifier {
                     ),
                   ),
                   pw.Text(
-                    'Cost: KES ${formatMoney(data.totalBuy)}',
+                    'Produce Cost: KES ${formatMoney(data.totalBuy)}',
                     style: pw.TextStyle(
                       fontSize: 9.5,
                       fontWeight: pw.FontWeight.bold,
                       color: dangerRed,
                     ),
                   ),
+                  if (!data.isProduct)
+                    pw.Text(
+                      'Ops Cost: KES ${formatMoney(data.operationsCost)}',
+                      style: pw.TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: pw.FontWeight.bold,
+                        color: dangerRed,
+                      ),
+                    ),
                   pw.Text(
-                    'Profit: KES ${formatMoney(data.totalProfit)}',
+                    '${data.isProduct ? 'Profit' : 'Gross Profit'}: KES ${formatMoney(data.totalProfit)}',
                     style: pw.TextStyle(
                       fontSize: 9.5,
                       fontWeight: pw.FontWeight.bold,
                       color: data.totalProfit >= 0 ? forestGreen : dangerRed,
                     ),
                   ),
-                  if (data.isGeneral) ...[
+                  if (!data.isProduct) ...[
                     pw.Text(
                       'Expenses: KES ${formatMoney(data.totalExpenses)}',
                       style: pw.TextStyle(
@@ -1115,6 +1144,16 @@ class ReportsViewModel extends ChangeNotifier {
                         color: dangerRed,
                       ),
                     ),
+                    pw.Text(
+                      'Net Profit: KES ${formatMoney(data.netProfit)}',
+                      style: pw.TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: pw.FontWeight.bold,
+                        color: data.netProfit >= 0 ? forestGreen : dangerRed,
+                      ),
+                    ),
+                  ],
+                  if (data.isGeneral) ...[
                     pw.Text(
                       'Capital In: KES ${formatMoney(data.totalCapital)}',
                       style: pw.TextStyle(
@@ -1269,7 +1308,42 @@ class ReportsViewModel extends ChangeNotifier {
             widgets.add(pw.SizedBox(height: 14));
           }
 
-          if (data.isGeneral && data.expenseItems.isNotEmpty) {
+          if (!data.isProduct && data.expensesByCategory.isNotEmpty) {
+            widgets.add(
+              pw.Text(
+                'Expenses by Category',
+                style: pw.TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+              ),
+            );
+            widgets.add(pw.SizedBox(height: 6));
+            widgets.add(
+              pw.TableHelper.fromTextArray(
+                headers: ['Category', 'Entries', 'Amount'],
+                data: data.expensesByCategory
+                    .map(
+                      (c) => [
+                        getExpenseCategoryLabel(c.category),
+                        '${c.count}',
+                        'KES ${formatMoney(c.total)}',
+                      ],
+                    )
+                    .toList(),
+                headerStyle: pw.TextStyle(
+                  fontWeight: pw.FontWeight.bold,
+                  fontSize: 8.5,
+                ),
+                cellStyle: const pw.TextStyle(fontSize: 8.5),
+                headerDecoration:
+                    const pw.BoxDecoration(color: PdfColor.fromInt(0xFFF1F5F9)),
+              ),
+            );
+            widgets.add(pw.SizedBox(height: 14));
+          }
+
+          if (!data.isProduct && data.expenseItems.isNotEmpty) {
             widgets.add(
               pw.Text(
                 'All Expenses',
@@ -1317,6 +1391,50 @@ class ReportsViewModel extends ChangeNotifier {
     final excel = Excel.createExcel();
     final defaultSheet = excel.getDefaultSheet() ?? 'Sheet1';
 
+    final summarySheet = excel['Summary'];
+    summarySheet.appendRow([
+      TextCellValue('Metric'),
+      TextCellValue('Amount (KES)'),
+    ]);
+    summarySheet.appendRow([
+      TextCellValue('Total Sales'),
+      DoubleCellValue(data.totalSell),
+    ]);
+    summarySheet.appendRow([
+      TextCellValue('Produce Cost'),
+      DoubleCellValue(data.totalBuy),
+    ]);
+    if (!data.isProduct) {
+      summarySheet.appendRow([
+        TextCellValue('Operation Cost'),
+        DoubleCellValue(data.operationsCost),
+      ]);
+    }
+    summarySheet.appendRow([
+      TextCellValue(data.isProduct ? 'Profit' : 'Gross Profit'),
+      DoubleCellValue(data.totalProfit),
+    ]);
+    if (!data.isProduct) {
+      summarySheet.appendRow([
+        TextCellValue('Business Expenses'),
+        DoubleCellValue(data.totalExpenses),
+      ]);
+      summarySheet.appendRow([
+        TextCellValue('Net Profit'),
+        DoubleCellValue(data.netProfit),
+      ]);
+    }
+    if (data.isGeneral) {
+      summarySheet.appendRow([
+        TextCellValue('Capital In'),
+        DoubleCellValue(data.totalCapital),
+      ]);
+      summarySheet.appendRow([
+        TextCellValue('Net Cash Position'),
+        DoubleCellValue(data.netPosition),
+      ]);
+    }
+
     final invSheet = excel['Invoices'];
     invSheet.appendRow([
       TextCellValue('Invoice #'),
@@ -1326,6 +1444,7 @@ class ReportsViewModel extends ChangeNotifier {
       TextCellValue('Total Buy (KES)'),
       TextCellValue('Profit (KES)'),
       TextCellValue('Status'),
+      TextCellValue('Operation Cost (KES)'),
     ]);
     for (final inv in data.invoices) {
       invSheet.appendRow([
@@ -1338,6 +1457,7 @@ class ReportsViewModel extends ChangeNotifier {
         DoubleCellValue(inv.totalBuy),
         DoubleCellValue(inv.profit),
         TextCellValue(inv.status),
+        DoubleCellValue(inv.deliveryCost + inv.otherCost),
       ]);
     }
 
@@ -1350,7 +1470,9 @@ class ReportsViewModel extends ChangeNotifier {
       TextCellValue('Type'),
     ]);
     final expSource =
-        data.isGeneral ? [...data.expenseItems, ...data.capitalItems] : _vault.expenses;
+        data.expenseItems.isNotEmpty || data.capitalItems.isNotEmpty
+            ? [...data.expenseItems, ...data.capitalItems]
+            : (data.isGeneral ? const <Expense>[] : _vault.expenses);
     for (final e in expSource) {
       expSheet.appendRow([
         TextCellValue(formatDate(e.date)),

@@ -3,17 +3,22 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../data/repositories/staging_repository.dart';
+import '../../../data/repositories/vault_repository.dart';
 import '../../../data/services/duplicate_detector_service.dart';
 import '../../../data/services/ocr_consensus_service.dart';
+import '../../../data/services/personal_vault_service.dart';
 import '../../../data/services/remote_update_service.dart';
 import '../../../domain/models/models.dart';
 import '../../core/app_lock_guard.dart';
 import '../../core/client_stamp_scanner_sheet.dart';
 import '../../core/theme/app_theme.dart';
 import '../dashboard/update_checker_sheet.dart';
+import '../documents/document_studio_screen.dart';
+import '../documents/pdf_form_filler_screen.dart';
 import '../scanner/docket_scanner_sheet.dart';
 import 'clerk_view_model.dart';
 
@@ -51,6 +56,8 @@ class ClerkPortalScreen extends StatefulWidget {
     this.updateService,
     this.updateManifestUrl = RemoteUpdateService.defaultClerkManifestUrl,
     this.stampImagePicker,
+    this.vaultRepository,
+    this.personalVaultService,
   });
 
   final ClerkViewModel viewModel;
@@ -60,6 +67,8 @@ class ClerkPortalScreen extends StatefulWidget {
   final RemoteUpdateService? updateService;
   final String updateManifestUrl;
   final StampImageBytesPicker? stampImagePicker;
+  final VaultRepository? vaultRepository;
+  final PersonalVaultService? personalVaultService;
 
   @override
   State<ClerkPortalScreen> createState() => _ClerkPortalScreenState();
@@ -850,6 +859,58 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
     );
   }
 
+  VaultRepository? _tryReadVault() {
+    if (widget.vaultRepository != null) return widget.vaultRepository;
+    try {
+      return context.read<VaultRepository>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  PersonalVaultService? _tryReadPersonalVault() {
+    if (widget.personalVaultService != null) return widget.personalVaultService;
+    try {
+      return context.read<PersonalVaultService>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _openDocumentStudio() async {
+    final vault = _tryReadVault();
+    if (vault == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Document Studio is initializing. Please try again.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => DocumentStudioScreen(
+          vault: vault,
+          personalVaultService: _tryReadPersonalVault(),
+          ocrService: widget.viewModel.ocrService,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPdfFormFiller() async {
+    final vault = _tryReadVault();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PdfFormFillerScreen(
+          vault: vault,
+          personalVaultService: _tryReadPersonalVault(),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openUpdateChecker() async {
     final service = widget.updateService ??
         widget.viewModel.updateService ??
@@ -884,6 +945,20 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
               : 'Clerk Intake Portal',
         ),
         actions: [
+          if (!widget.standaloneClerkApp || canSend) ...[
+            IconButton(
+              key: const Key('btn_clerk_doc_studio'),
+              tooltip: 'Document Studio',
+              onPressed: _openDocumentStudio,
+              icon: const Icon(Icons.edit_document),
+            ),
+            IconButton(
+              key: const Key('btn_clerk_pdf_filler'),
+              tooltip: 'Fill, Stamp & Sign PDF',
+              onPressed: _openPdfFormFiller,
+              icon: const Icon(Icons.approval_outlined),
+            ),
+          ],
           if (widget.standaloneClerkApp)
             IconButton(
               key: const Key('btn_clerk_check_updates'),
@@ -929,6 +1004,83 @@ class _ClerkPortalScreenState extends State<ClerkPortalScreen> {
             _buildPairingCard(vm)
           else
             _buildRoutingBanner(vm),
+
+          if (!widget.standaloneClerkApp || canSend) ...[
+            const SizedBox(height: 12),
+            Card(
+              key: const Key('card_clerk_documents_tools'),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: AppTheme.sageTint,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(
+                            Icons.workspace_premium_outlined,
+                            color: AppTheme.forestGreen,
+                            size: 19,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Documents & PDF Studio',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14,
+                                  color: AppTheme.slateInk,
+                                ),
+                              ),
+                              Text(
+                                'Write branded letters or fill, stamp & sign PDFs on request.',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppTheme.slateMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            key: const Key('btn_clerk_open_doc_studio'),
+                            onPressed: _openDocumentStudio,
+                            icon: const Icon(Icons.edit_document, size: 17),
+                            label: const Text('Document Studio'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            key: const Key('btn_clerk_open_pdf_filler'),
+                            onPressed: _openPdfFormFiller,
+                            icon: const Icon(Icons.approval_outlined, size: 17),
+                            label: const Text('Stamp & Fill PDF'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
 
           if (widget.standaloneClerkApp && !canSend) ...[
             const SizedBox(height: 14),

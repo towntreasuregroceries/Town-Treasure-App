@@ -1422,6 +1422,16 @@ class _BrandedDocumentEditorScreenState
     }
   }
 
+  bool _hasPersonalVault() {
+    if (widget.personalVaultService != null) return true;
+    try {
+      context.read<PersonalVaultService>();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _saveCopyToPersonalVault() async {
     PersonalVaultService? pvs = widget.personalVaultService;
     if (pvs == null) {
@@ -2343,15 +2353,17 @@ class _BrandedDocumentEditorScreenState
             icon: const Icon(Icons.share_outlined, size: 16),
             label: const Text('Share PDF'),
           ),
-          const SizedBox(width: 6),
-          OutlinedButton.icon(
-            key: const Key('btn_save_copy_to_personal_vault'),
-            style:
-                OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-            onPressed: _saveCopyToPersonalVault,
-            icon: const Icon(Icons.lock_outline, size: 16),
-            label: const Text('Save to Vault'),
-          ),
+          if (_hasPersonalVault()) ...[
+            const SizedBox(width: 6),
+            OutlinedButton.icon(
+              key: const Key('btn_save_copy_to_personal_vault'),
+              style:
+                  OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+              onPressed: _saveCopyToPersonalVault,
+              icon: const Icon(Icons.lock_outline, size: 16),
+              label: const Text('Save to Vault'),
+            ),
+          ],
         ],
       ),
     );

@@ -62,6 +62,9 @@ class DashboardMetrics {
     required this.pendingBillsAmount,
     required this.recentInvoices,
     this.thisMonthExpenses = 0,
+    this.thisMonthCostOfGoods = 0,
+    this.thisMonthOperationsCost = 0,
+    this.thisMonthGrossProfit = 0,
     this.thisMonthEtimsReadyCount = 0,
     this.topClients = const [],
     this.monthLabel = '',
@@ -81,6 +84,9 @@ class DashboardMetrics {
   final double pendingBillsAmount;
   final List<Invoice> recentInvoices;
   final double thisMonthExpenses;
+  final double thisMonthCostOfGoods;
+  final double thisMonthOperationsCost;
+  final double thisMonthGrossProfit;
   final int thisMonthEtimsReadyCount;
   final List<DashboardTopClient> topClients;
   final String monthLabel;
@@ -477,6 +483,12 @@ class DashboardViewModel extends ChangeNotifier {
 
     final totalSales =
         thisMonth.fold<double>(0, (sum, inv) => sum + inv.totalSell);
+    final costOfGoods =
+        thisMonth.fold<double>(0, (sum, inv) => sum + inv.totalBuy);
+    final operationsCost = thisMonth.fold<double>(
+      0,
+      (sum, inv) => sum + inv.deliveryCost + inv.otherCost,
+    );
     final grossProfit =
         thisMonth.fold<double>(0, (sum, inv) => sum + inv.profit);
     final thisMonthExpenses = _vault.expenses.where((exp) {
@@ -599,6 +611,9 @@ class DashboardViewModel extends ChangeNotifier {
       pendingBillsAmount: pendingAmount,
       recentInvoices: recent.take(8).toList(),
       thisMonthExpenses: thisMonthExpenses,
+      thisMonthCostOfGoods: costOfGoods,
+      thisMonthOperationsCost: operationsCost,
+      thisMonthGrossProfit: grossProfit,
       thisMonthEtimsReadyCount: etimsReadyCount,
       topClients: topClients.take(4).toList(),
       monthLabel: DateFormat('MMMM yyyy').format(now),

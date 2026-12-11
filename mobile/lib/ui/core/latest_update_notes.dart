@@ -14,16 +14,17 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u11';
+  static const String updateId = '1.2.19-u12';
 
-  static const String versionLabel = 'v1.2.19 · Update #11';
-  static const String releaseDate = '5 Dec 2026';
-  static const String headline = 'Instant Dashboard Loading Shimmer & Faster Cloud Hydration';
+  static const String versionLabel = 'v1.2.19 · Update #12';
+  static const String releaseDate = '11 Dec 2026';
+  static const String headline =
+      'Clear Gross vs Net Profit, Expenses in Report Builder & Clerk Document Tools';
 
   static const List<String> highlights = [
-    'FIXED: Dashboard now ALWAYS runs smooth animated shimmer skeletons inside every metric card (Revenue, Receivables, Operating Costs, KRA eTIMS, Cashflow & Recent Invoices) while syncing—even when client lists are already cached locally—so it never confuses you with KES 0.00 before real metrics load.',
-    'FASTER STARTUP: Cloud vault hydration now runs first during Dashboard startup before secondary notification & background checks, bringing your live numbers onto the screen faster.',
-    'FIXED: Top-right sync spinner now visibly animates during initial cloud vault download as well as manual refresh.',
+    'DASHBOARD PROFIT CLARITY: The Executive Hero card now shows Gross Profit minus Expenses equal Net Profit side-by-side at first glance, with invoice Operation Costs clearly separated from business Expenses.',
+    'REPORT BUILDER EXPENSES & NET PROFIT: Financial reports (both General and Restaurant) now show Operation Cost, Gross Profit, Business Expenses, Expenses by Category, and Net Profit on screen as well as inside exported PDF & Excel files.',
+    'CLERK DOCUMENT & PDF STUDIO: Paired Clerks now have direct access to Branded Document Studio and Fill, Stamp & Sign PDF (including inline signature scan when signing for the first time) right from the Clerk Portal.',
   ];
 
   static Future<bool> hasUnseenUpdate(LocalStorageService storage) async {
