@@ -8,10 +8,13 @@ import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../data/repositories/vault_repository.dart';
 import '../../../data/services/kra_oscu_service.dart';
+import '../../../data/services/ocr_consensus_service.dart';
 import '../../../data/services/print_service.dart';
 import '../../../data/services/supabase_service.dart';
 import '../../../domain/models/models.dart';
@@ -36,10 +39,12 @@ class KraTaxCenterScreen extends StatefulWidget {
     super.key,
     required this.vault,
     this.oscuService,
+    this.ocrService,
   });
 
   final VaultRepository vault;
   final KraOscuService? oscuService;
+  final OcrConsensusService? ocrService;
 
   /// Shared entry point so verified finalized invoices on `InvoiceDetailScreen`
   /// open the exact same eTIMS & VAT sheet as KRA Tax Center.
@@ -48,9 +53,16 @@ class KraTaxCenterScreen extends StatefulWidget {
     required VaultRepository vault,
     required Invoice invoice,
     KraOscuService? oscuService,
+    OcrConsensusService? ocrService,
     void Function(String msg, {bool isError})? onFeedback,
   }) {
     final oscu = oscuService ?? KraOscuService(supabase: SupabaseService());
+    OcrConsensusService? resolvedOcr = ocrService;
+    if (resolvedOcr == null) {
+      try {
+        resolvedOcr = context.read<OcrConsensusService>();
+      } catch (_) {}
+    }
     final rest = Restaurant.resolveInvoiceRestaurant(
       invoice,
       vault.restaurants,
@@ -59,6 +71,7 @@ class KraTaxCenterScreen extends StatefulWidget {
       context,
       vault: vault,
       oscu: oscu,
+      ocrService: resolvedOcr,
       sheetTitle: 'eTIMS & VAT — ${invoice.number}',
       sheetSubtitle:
           '${invoice.restaurantName} · ${InvoiceFormatters.formatDisplayDate(invoice.date)}',
@@ -147,6 +160,7 @@ class KraTaxCenterScreen extends StatefulWidget {
     BuildContext context, {
     required VaultRepository vault,
     required KraOscuService oscu,
+    OcrConsensusService? ocrService,
     required String sheetTitle,
     required String sheetSubtitle,
     required Invoice initialInvoice,
@@ -159,6 +173,7 @@ class KraTaxCenterScreen extends StatefulWidget {
     bool canIssueCreditNote = false,
   }) async {
     final profile = vault.kraProfile;
+    final resolvedOcr = ocrService ?? OcrConsensusService();
     final moneyFmt = NumberFormat('#,##0.00');
     var items = List<InvoiceLineItem>.from(initialInvoice.items);
     var vatMode = KraVatMode.fromCode(
@@ -166,10 +181,25 @@ class KraTaxCenterScreen extends StatefulWidget {
     );
     var isIssuingOscu = false;
     var autoSavedOscu = false;
+    var isReadingOcr = false;
+    var isVerifyingQr = false;
     var sdcDateTime = initialInvoice.etimsSdcDateTime ?? '';
     var intrData = initialInvoice.etimsIntrData ?? '';
     int? issuedInvcNo = initialInvoice.etimsInvcNo;
     String? sheetError;
+    String? ocrBanner;
+    bool ocrHasMismatch = false;
+    String? importedSellerPin;
+    String? suggestedBuyerPin;
+    EtimsQrVerifyResult? qrVerifyResult;
+    var activeBuyer = resolvedBuyer;
+
+    final existingQr = (initialInvoice.etimsQrData ?? '').trim();
+    var manualPortalMode =
+        KraTaxCalculator.isPortalScuNumber(initialInvoice.cuInvoiceNumber) ||
+            existingQr.contains('indexEtimsReceiptData') ||
+            !initialInvoice.isFiscalized;
+    var manualSandbox = existingQr.contains('etims-sbx.kra.go.ke');
 
     await showModalBottomSheet<void>(
       context: context,
@@ -191,15 +221,23 @@ class KraTaxCenterScreen extends StatefulWidget {
           final qrCtrl = ctrls[2];
           return StatefulBuilder(
             builder: (ctx, setSheetState) {
+              String effectiveSellerPin() {
+                if (profile.normalizedSellerPin.isNotEmpty) {
+                  return profile.normalizedSellerPin;
+                }
+                return Restaurant.normalizeKraPin(importedSellerPin);
+              }
+
               Invoice buildDraft() {
                 final nowIso = DateTime.now().toUtc().toIso8601String();
                 final finalQr = qrCtrl.text.trim().isNotEmpty
                     ? qrCtrl.text.trim()
                     : KraTaxCalculator.buildEtimsQrUrl(
-                        sellerKraPin: profile.normalizedSellerPin,
+                        sellerKraPin: effectiveSellerPin(),
                         branchId: profile.etimsBranchId,
                         receiptSignature: signCtrl.text.trim(),
-                        sandbox: profile.oscuSandbox,
+                        sandbox: manualSandbox,
+                        portalReceipt: manualPortalMode,
                       );
                 return initialInvoice.copyWith(
                   items: items,
@@ -224,7 +262,7 @@ class KraTaxCenterScreen extends StatefulWidget {
               );
               final alreadyFiscalized = previewInv.isFiscalized;
               final isLiveOscuSigned = alreadyFiscalized &&
-                  ((issuedInvcNo ?? 0) > 0 || sdcDateTime.trim().isNotEmpty) &&
+                  ((issuedInvcNo ?? 0) > 0) &&
                   cuNoCtrl.text.trim().isNotEmpty &&
                   qrCtrl.text.trim().isNotEmpty;
 
@@ -254,15 +292,187 @@ class KraTaxCenterScreen extends StatefulWidget {
               }
 
               void syncQrFromSignature(String sig) {
+                final rawSig = sig.trim();
+                if (rawSig.isEmpty) {
+                  setSheetState(() {
+                    qrVerifyResult = null;
+                  });
+                  return;
+                }
                 final built = KraTaxCalculator.buildEtimsQrUrl(
-                  sellerKraPin: profile.normalizedSellerPin,
+                  sellerKraPin: effectiveSellerPin(),
                   branchId: profile.etimsBranchId,
-                  receiptSignature: sig,
-                  sandbox: profile.oscuSandbox,
+                  receiptSignature: rawSig,
+                  sandbox: manualSandbox,
+                  portalReceipt: manualPortalMode,
                 );
                 if (built.isNotEmpty) {
-                  setSheetState(() => qrCtrl.text = built);
+                  setSheetState(() {
+                    qrCtrl.text = built;
+                    qrVerifyResult = null;
+                  });
                 }
+              }
+
+              Future<void> importFromPortalOcr({required bool fromPdf}) async {
+                setSheetState(() {
+                  isReadingOcr = true;
+                  sheetError = null;
+                  ocrBanner = null;
+                  ocrHasMismatch = false;
+                  suggestedBuyerPin = null;
+                });
+                try {
+                  final pages = await AppLockGuard.runWithoutRelock(
+                    () => fromPdf
+                        ? resolvedOcr.pickPdfPages()
+                        : resolvedOcr.pickGalleryPages(),
+                  );
+                  if (pages.isEmpty) {
+                    if (ctx.mounted) {
+                      setSheetState(() => isReadingOcr = false);
+                    }
+                    return;
+                  }
+                  final result = await resolvedOcr.extractKraeTimsReceipt(
+                    pages,
+                    knownSellerPin: effectiveSellerPin(),
+                  );
+                  if (!ctx.mounted) return;
+
+                  if (result.cuInvoiceNumber.isNotEmpty) {
+                    cuNoCtrl.text = result.cuInvoiceNumber;
+                  }
+                  if (result.receiptSignature.isNotEmpty) {
+                    signCtrl.text = result.receiptSignature;
+                  }
+                  if (result.sdcDateTime.isNotEmpty) {
+                    sdcDateTime = result.sdcDateTime;
+                  }
+                  if (result.internalData.isNotEmpty) {
+                    intrData = result.internalData;
+                  }
+                  if (result.sellerPin.isNotEmpty) {
+                    importedSellerPin = result.sellerPin;
+                  }
+
+                  manualPortalMode = KraTaxCalculator.isPortalScuNumber(
+                        result.cuInvoiceNumber,
+                      ) ||
+                      result.cuInvoiceNumber.isEmpty ||
+                      manualPortalMode;
+                  manualSandbox = false;
+
+                  final builtQr = KraTaxCalculator.buildEtimsQrUrl(
+                    sellerKraPin: effectiveSellerPin(),
+                    branchId: profile.etimsBranchId,
+                    receiptSignature: signCtrl.text.trim(),
+                    sandbox: false,
+                    portalReceipt: manualPortalMode,
+                  );
+                  if (builtQr.isNotEmpty) {
+                    qrCtrl.text = builtQr;
+                  }
+
+                  final notes = <String>[];
+                  var hasMismatch = false;
+                  final expectedTotal = initialInvoice.totalSell;
+                  if (result.totalAmount != null &&
+                      expectedTotal > 0 &&
+                      (result.totalAmount! - expectedTotal).abs() > 1.0) {
+                    hasMismatch = true;
+                    notes.add(
+                      'Amount mismatch: Portal shows KES ${moneyFmt.format(result.totalAmount!)} vs invoice KES ${moneyFmt.format(expectedTotal)}.',
+                    );
+                  }
+                  final savedBuyerPin =
+                      Restaurant.normalizeKraPin(activeBuyer?.kraPin);
+                  if (result.buyerPin.isNotEmpty) {
+                    if (savedBuyerPin.isEmpty) {
+                      suggestedBuyerPin = result.buyerPin;
+                      notes.add(
+                        'Found Client KRA PIN ${result.buyerPin} (not yet saved on client).',
+                      );
+                    } else if (savedBuyerPin != result.buyerPin) {
+                      hasMismatch = true;
+                      notes.add(
+                        'Client PIN mismatch: Portal has ${result.buyerPin} vs client record $savedBuyerPin.',
+                      );
+                    }
+                  }
+                  if (effectiveSellerPin().isEmpty) {
+                    hasMismatch = true;
+                    notes.add(
+                      'Seller KRA PIN missing: set your Company PIN in KRA Setup to generate the QR link.',
+                    );
+                  }
+                  if (notes.isEmpty) {
+                    notes.add(
+                      'Extracted ${result.cuInvoiceNumber.isNotEmpty ? result.cuInvoiceNumber : 'signature'} and built the Live KRA QR link.',
+                    );
+                  }
+
+                  setSheetState(() {
+                    isReadingOcr = false;
+                    ocrHasMismatch = hasMismatch;
+                    ocrBanner = notes.join('\n');
+                    qrVerifyResult = null;
+                  });
+                } catch (e) {
+                  if (ctx.mounted) {
+                    setSheetState(() {
+                      isReadingOcr = false;
+                      sheetError = UserFriendlyError.format(e);
+                    });
+                  }
+                }
+              }
+
+              Future<void> applySuggestedBuyerPin() async {
+                final pin = suggestedBuyerPin;
+                final buyer = activeBuyer;
+                if (pin == null || pin.isEmpty || buyer == null) return;
+                final updated = buyer.copyWith(
+                  kraPin: pin,
+                  updatedAt: DateTime.now().toUtc().toIso8601String(),
+                );
+                final nextList = vault.restaurants
+                    .map((r) => r.id == updated.id ? updated : r)
+                    .toList();
+                await vault.setRestaurants(nextList);
+                if (!ctx.mounted) return;
+                setSheetState(() {
+                  activeBuyer = updated;
+                  suggestedBuyerPin = null;
+                  ocrBanner = 'Saved Client KRA PIN $pin for ${updated.name}.';
+                  ocrHasMismatch = false;
+                });
+              }
+
+              Future<void> verifyCurrentQr() async {
+                final targetUrl = buildDraft().etimsQrData?.trim() ?? '';
+                if (targetUrl.isEmpty) {
+                  setSheetState(() {
+                    qrVerifyResult = const EtimsQrVerifyResult(
+                      verified: false,
+                      checkedUrl: '',
+                      message:
+                          'Enter Receipt Signature (and ensure Seller PIN is set) first.',
+                    );
+                  });
+                  return;
+                }
+                qrCtrl.text = targetUrl;
+                setSheetState(() {
+                  isVerifyingQr = true;
+                  qrVerifyResult = null;
+                });
+                final res = await oscu.verifyEtimsQrUrl(targetUrl);
+                if (!ctx.mounted) return;
+                setSheetState(() {
+                  isVerifyingQr = false;
+                  qrVerifyResult = res;
+                });
               }
 
               Future<void> issueViaOscu() async {
@@ -879,13 +1089,221 @@ class KraTaxCenterScreen extends StatefulWidget {
                         ],
                       ],
                       const SizedBox(height: 10),
+                      if (!isLiveOscuSigned) ...[
+                        Container(
+                          key: const Key('card_kra_portal_import'),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppTheme.sageTint,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: AppTheme.forestGreen.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.qr_code_scanner,
+                                    size: 18,
+                                    color: AppTheme.forestGreenDeep,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Expanded(
+                                    child: Text(
+                                      'Fill from KRA Portal Screenshot or PDF',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13,
+                                        color: AppTheme.slateInk,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isReadingOcr)
+                                    const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              const Text(
+                                'No copy-paste needed: import the eTIMS portal screenshot or downloaded PDF to auto-fill CU No, Signature, Internal Data & verified Live QR.',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppTheme.slateMuted,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      key: const Key('btn_import_kra_screenshot'),
+                                      onPressed: isReadingOcr
+                                          ? null
+                                          : () => importFromPortalOcr(
+                                                fromPdf: false,
+                                              ),
+                                      icon: const Icon(
+                                        Icons.photo_library_outlined,
+                                        size: 17,
+                                      ),
+                                      label: const Text('Screenshot'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      key: const Key('btn_import_kra_pdf'),
+                                      onPressed: isReadingOcr
+                                          ? null
+                                          : () => importFromPortalOcr(
+                                                fromPdf: true,
+                                              ),
+                                      icon: const Icon(
+                                        Icons.picture_as_pdf_outlined,
+                                        size: 17,
+                                      ),
+                                      label: const Text('KRA PDF'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (ocrBanner != null) ...[
+                                const SizedBox(height: 8),
+                                Container(
+                                  padding: const EdgeInsets.all(9),
+                                  decoration: BoxDecoration(
+                                    color: ocrHasMismatch
+                                        ? AppTheme.warningSurface
+                                        : AppTheme.successSurface,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: ocrHasMismatch
+                                          ? AppTheme.warning
+                                          : AppTheme.forestGreen
+                                              .withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        ocrBanner!,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: ocrHasMismatch
+                                              ? AppTheme.slateInk
+                                              : AppTheme.forestGreenDeep,
+                                        ),
+                                      ),
+                                      if (suggestedBuyerPin != null &&
+                                          activeBuyer != null) ...[
+                                        const SizedBox(height: 6),
+                                        TextButton.icon(
+                                          key: const Key(
+                                            'btn_apply_extracted_buyer_pin',
+                                          ),
+                                          style: TextButton.styleFrom(
+                                            visualDensity: VisualDensity.compact,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                            ),
+                                          ),
+                                          onPressed: applySuggestedBuyerPin,
+                                          icon: const Icon(
+                                            Icons.check_circle_outline,
+                                            size: 16,
+                                          ),
+                                          label: Text(
+                                            'Save Client PIN $suggestedBuyerPin',
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            ChoiceChip(
+                              key: const Key('chip_qr_mode_live_portal'),
+                              label: const Text('Live Portal (etims.kra.go.ke)'),
+                              selected: manualPortalMode && !manualSandbox,
+                              onSelected: (_) {
+                                setSheetState(() {
+                                  manualPortalMode = true;
+                                  manualSandbox = false;
+                                  qrVerifyResult = null;
+                                  if (signCtrl.text.trim().isNotEmpty) {
+                                    final built = KraTaxCalculator.buildEtimsQrUrl(
+                                      sellerKraPin: effectiveSellerPin(),
+                                      branchId: profile.etimsBranchId,
+                                      receiptSignature: signCtrl.text.trim(),
+                                      sandbox: false,
+                                      portalReceipt: true,
+                                    );
+                                    if (built.isNotEmpty) qrCtrl.text = built;
+                                  }
+                                });
+                              },
+                            ),
+                            ChoiceChip(
+                              key: const Key('chip_qr_mode_sandbox'),
+                              label: const Text('Sandbox (etims-sbx)'),
+                              selected: manualSandbox,
+                              onSelected: (_) {
+                                setSheetState(() {
+                                  manualSandbox = true;
+                                  qrVerifyResult = null;
+                                  if (signCtrl.text.trim().isNotEmpty) {
+                                    final built = KraTaxCalculator.buildEtimsQrUrl(
+                                      sellerKraPin: effectiveSellerPin(),
+                                      branchId: profile.etimsBranchId,
+                                      receiptSignature: signCtrl.text.trim(),
+                                      sandbox: true,
+                                      portalReceipt: manualPortalMode,
+                                    );
+                                    if (built.isNotEmpty) qrCtrl.text = built;
+                                  }
+                                });
+                              },
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       TextField(
                         key: const Key('field_etims_cu_number'),
                         controller: cuNoCtrl,
                         readOnly: isLiveOscuSigned,
+                        onChanged: isLiveOscuSigned
+                            ? null
+                            : (val) {
+                                if (KraTaxCalculator.isPortalScuNumber(val) &&
+                                    !manualPortalMode) {
+                                  manualPortalMode = true;
+                                  manualSandbox = false;
+                                  syncQrFromSignature(signCtrl.text);
+                                }
+                              },
                         decoration: InputDecoration(
                           labelText: 'eTIMS CU / Receipt Number',
-                          hintText: 'e.g. KRAMW0123456/0042',
+                          hintText: 'e.g. KRACU0200140788/570',
                           helperText: isLiveOscuSigned
                               ? 'Signed by KRA · Locked to protect QR integrity'
                               : null,
@@ -902,10 +1320,10 @@ class KraTaxCenterScreen extends StatefulWidget {
                         onChanged: isLiveOscuSigned ? null : syncQrFromSignature,
                         decoration: InputDecoration(
                           labelText: 'KRA Receipt Signature (Auto-Builds QR)',
-                          hintText: 'Paste 16-char KRA signature to build QR link',
+                          hintText: 'e.g. IUAO-376W-IOYS-Z7CB',
                           helperText: isLiveOscuSigned
                               ? 'Verified KRA Signature · Read-only'
-                              : null,
+                              : 'Hyphens are kept for display & stripped safely in the QR link',
                           suffixIcon: isLiveOscuSigned
                               ? const Icon(Icons.lock_outline, size: 18)
                               : null,
@@ -916,9 +1334,12 @@ class KraTaxCenterScreen extends StatefulWidget {
                         key: const Key('field_etims_qr_url'),
                         controller: qrCtrl,
                         readOnly: isLiveOscuSigned,
+                        onChanged: isLiveOscuSigned
+                            ? null
+                            : (_) => setSheetState(() => qrVerifyResult = null),
                         decoration: InputDecoration(
                           labelText: 'eTIMS QR Verification Link',
-                          hintText: 'https://etims.kra.go.ke/...',
+                          hintText: 'https://etims.kra.go.ke/common/link/etims/receipt/indexEtimsReceiptData?Data=...',
                           helperText: isLiveOscuSigned
                               ? 'Verified KRA QR Link · Read-only'
                               : null,
@@ -927,6 +1348,148 @@ class KraTaxCenterScreen extends StatefulWidget {
                               : null,
                         ),
                       ),
+                      if (sdcDateTime.isNotEmpty || intrData.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.surfaceSage,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            [
+                              if (sdcDateTime.isNotEmpty) 'SCU Date: $sdcDateTime',
+                              if (intrData.isNotEmpty) 'Internal Data: $intrData',
+                            ].join('\n'),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: AppTheme.slateInk,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const Key('btn_verify_etims_qr'),
+                              onPressed: isVerifyingQr ? null : verifyCurrentQr,
+                              icon: isVerifyingQr
+                                  ? const SizedBox(
+                                      width: 15,
+                                      height: 15,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.verified_outlined, size: 17),
+                              label: Text(
+                                isVerifyingQr ? 'Checking KRA...' : 'Verify on KRA',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            key: const Key('btn_open_etims_qr'),
+                            onPressed: () async {
+                              final url = buildDraft().etimsQrData?.trim() ?? '';
+                              final uri = Uri.tryParse(url);
+                              if (uri != null &&
+                                  (uri.scheme == 'https' ||
+                                      uri.scheme == 'http')) {
+                                await AppLockGuard.runWithoutRelock(
+                                  () => launchUrl(
+                                    uri,
+                                    mode: LaunchMode.externalApplication,
+                                  ),
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.link, size: 17),
+                            label: const Text('Open'),
+                          ),
+                        ],
+                      ),
+                      if (qrVerifyResult != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          key: const Key('banner_etims_qr_verify_result'),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: qrVerifyResult!.verified
+                                ? AppTheme.successSurface
+                                : AppTheme.warningSurface,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: qrVerifyResult!.verified
+                                  ? AppTheme.forestGreen
+                                  : AppTheme.warning,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                qrVerifyResult!.message,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: qrVerifyResult!.verified
+                                      ? AppTheme.forestGreenDeep
+                                      : AppTheme.danger,
+                                ),
+                              ),
+                              if (qrVerifyResult!.receiptSnippet.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  qrVerifyResult!.receiptSnippet,
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppTheme.slateMuted,
+                                  ),
+                                ),
+                              ],
+                              if (qrVerifyResult!.suggestedFixedUrl != null) ...[
+                                const SizedBox(height: 6),
+                                FilledButton.tonalIcon(
+                                  key: const Key('btn_apply_fixed_qr_url'),
+                                  onPressed: () {
+                                    final fixed =
+                                        qrVerifyResult!.suggestedFixedUrl!;
+                                    setSheetState(() {
+                                      qrCtrl.text = fixed;
+                                      manualPortalMode =
+                                          fixed.contains('indexEtimsReceiptData');
+                                      manualSandbox =
+                                          fixed.contains('etims-sbx.kra.go.ke');
+                                      qrVerifyResult = EtimsQrVerifyResult(
+                                        verified: true,
+                                        checkedUrl: fixed,
+                                        message:
+                                            'Updated to verified Live KRA Portal link!',
+                                        receiptSnippet:
+                                            qrVerifyResult!.receiptSnippet,
+                                      );
+                                    });
+                                  },
+                                  icon: const Icon(
+                                    Icons.check_circle_outline,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Fix & Apply Working Link'),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                       if (sheetError != null) ...[
                         const SizedBox(height: 8),
                         Text(
@@ -1015,6 +1578,15 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
 
   KraOscuService get _oscu =>
       widget.oscuService ?? KraOscuService(supabase: SupabaseService());
+
+  OcrConsensusService? _resolvedOcrService() {
+    if (widget.ocrService != null) return widget.ocrService;
+    try {
+      return context.read<OcrConsensusService>();
+    } catch (_) {
+      return null;
+    }
+  }
 
   void _showSnack(String msg, {Color color = AppTheme.forestGreen}) {
     if (!mounted) return;
@@ -1731,6 +2303,7 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
       vault: widget.vault,
       invoice: invoice,
       oscuService: _oscu,
+      ocrService: _resolvedOcrService(),
       onFeedback: (msg, {isError = false}) => _showSnack(
         msg,
         color: isError ? AppTheme.danger : AppTheme.forestGreen,
@@ -1922,6 +2495,7 @@ class _KraTaxCenterScreenState extends State<KraTaxCenterScreen> {
       context,
       vault: widget.vault,
       oscu: _oscu,
+      ocrService: _resolvedOcrService(),
       sheetTitle: '$cadenceLabel — ${group.clientName}',
       sheetSubtitle: '${group.invoices.length} deliveries · ${group.periodLabel}',
       initialInvoice: consolidatedTemplate,

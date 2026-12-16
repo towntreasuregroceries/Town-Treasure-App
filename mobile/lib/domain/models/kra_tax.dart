@@ -634,13 +634,40 @@ class KraTaxCalculator {
     );
   }
 
+  /// Strips hyphens and spaces from a formatted KRA Receipt Signature
+  /// (`IUAO-376W-IOYS-Z7CB` -> `IUAO376WIOYSZ7CB`) because KRA's `?Data=` query
+  /// parameter rejects embedded hyphens.
+  static String normalizeReceiptSignatureForQr(String raw) {
+    return raw.trim().replaceAll(RegExp(r'[\s\-_]+'), '').toUpperCase();
+  }
+
+  /// Formats a raw 16-character alphanumeric KRA signature into canonical
+  /// 4-character hyphenated groups for readable display (`IUAO-376W-IOYS-Z7CB`).
+  static String formatReceiptSignatureForDisplay(String raw) {
+    final compact = normalizeReceiptSignatureForQr(raw);
+    if (compact.length != 16) return raw.trim().toUpperCase();
+    return '${compact.substring(0, 4)}-${compact.substring(4, 8)}-'
+        '${compact.substring(8, 12)}-${compact.substring(12, 16)}';
+  }
+
+  /// Returns `true` when [cuNumber] belongs to a KRA eTIMS Online Portal SCU
+  /// invoice (e.g. `KRACU0200140788/570`) rather than an OSCU API device.
+  static bool isPortalScuNumber(String? cuNumber) {
+    final upper = (cuNumber ?? '').trim().toUpperCase();
+    return upper.startsWith('KRACU');
+  }
+
   /// Builds the official KRA eTIMS verification QR URL from Seller PIN, Branch ID (`00`),
   /// and the KRA Receipt Signature (`rcptSign`).
+  ///
+  /// KRA eTIMS Online Portal (`KRACU...`) receipts verify on `indexEtimsReceiptData`
+  /// (`portalReceipt: true`), whereas direct OSCU API receipts use `indexEtimsInvoiceData`.
   static String buildEtimsQrUrl({
     required String sellerKraPin,
     required String branchId,
     required String receiptSignature,
     bool sandbox = false,
+    bool portalReceipt = false,
   }) {
     final raw = receiptSignature.trim();
     if (raw.isEmpty) return '';
@@ -650,10 +677,13 @@ class KraTaxCalculator {
     final cleanPin = Restaurant.normalizeKraPin(sellerKraPin);
     if (cleanPin.isEmpty) return '';
     final cleanBranch = branchId.trim().isEmpty ? '00' : branchId.trim();
+    final compactSig = raw.replaceAll(RegExp(r'[\s\-]+'), '');
     final host = sandbox
         ? 'https://etims-sbx.kra.go.ke'
         : 'https://etims.kra.go.ke';
-    return '$host/common/link/etims/receipt/indexEtimsInvoiceData?Data=$cleanPin$cleanBranch$raw';
+    final endpoint =
+        portalReceipt ? 'indexEtimsReceiptData' : 'indexEtimsInvoiceData';
+    return '$host/common/link/etims/receipt/$endpoint?Data=$cleanPin$cleanBranch$compactSig';
   }
 
   /// Maps internal tax rate to KRA eTIMS OSCU `taxTyCd`:

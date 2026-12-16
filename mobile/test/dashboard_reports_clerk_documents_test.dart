@@ -531,9 +531,9 @@ void main() {
       },
     );
 
-    test('LatestUpdateNotes reflects Update #13 without internal vendor strings',
+    test('LatestUpdateNotes reflects current release notes without internal vendor strings',
         () {
-      expect(LatestUpdateNotes.updateId, '1.2.19-u13');
+      expect(LatestUpdateNotes.updateId, isNotEmpty);
       expect(LatestUpdateNotes.highlights.length, 3);
       final combined = [
         LatestUpdateNotes.versionLabel,

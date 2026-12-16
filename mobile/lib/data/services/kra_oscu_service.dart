@@ -41,6 +41,22 @@ class OscuFiscalResult {
   final int? invcNo;
 }
 
+class EtimsQrVerifyResult {
+  const EtimsQrVerifyResult({
+    required this.verified,
+    required this.checkedUrl,
+    required this.message,
+    this.suggestedFixedUrl,
+    this.receiptSnippet = '',
+  });
+
+  final bool verified;
+  final String checkedUrl;
+  final String message;
+  final String? suggestedFixedUrl;
+  final String receiptSnippet;
+}
+
 /// Calls the Cloudflare KRA eTIMS OSCU relay (`ttg-kra-oscu`) so KRA CMC
 /// credentials remain off mobile devices while returning the signed CU invoice number,
 /// sequential `invcNo`, SDC timestamp, and official KRA verification QR URL.
@@ -291,5 +307,131 @@ class KraOscuService {
       status: (decoded['status'] ?? '').toString().trim(),
       message: (decoded['message'] ?? '').toString().trim(),
     );
+  }
+
+  /// Sends an HTTP GET to a KRA eTIMS verification QR URL (`etims.kra.go.ke` /
+  /// `etims-sbx.kra.go.ke`) to verify whether KRA confirms the receipt live.
+  ///
+  /// When an `indexEtimsInvoiceData` or hyphenated signature link fails with
+  /// KRA's *"could not be verified"* page, automatically probes the normalized
+  /// `indexEtimsReceiptData` URL and returns it in `suggestedFixedUrl` if valid.
+  Future<EtimsQrVerifyResult> verifyEtimsQrUrl(String rawUrl) async {
+    final cleanUrl = rawUrl.trim();
+    if (cleanUrl.isEmpty) {
+      return const EtimsQrVerifyResult(
+        verified: false,
+        checkedUrl: '',
+        message: 'Enter or import a KRA Receipt Signature / QR link first.',
+      );
+    }
+    final uri = Uri.tryParse(cleanUrl);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        (uri.host != 'etims.kra.go.ke' && uri.host != 'etims-sbx.kra.go.ke')) {
+      return EtimsQrVerifyResult(
+        verified: false,
+        checkedUrl: cleanUrl,
+        message:
+            'QR link must start with https://etims.kra.go.ke/ or https://etims-sbx.kra.go.ke/.',
+      );
+    }
+
+    Future<({bool valid, String snippet, String errorMsg})> probe(Uri u) async {
+      final res = await _http.get(u).timeout(const Duration(seconds: 12));
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        return (
+          valid: false,
+          snippet: '',
+          errorMsg: 'KRA server returned HTTP ${res.statusCode}.',
+        );
+      }
+      final cleanText = res.body
+          .replaceAll(RegExp(r'<script[\s\S]*?</script>', caseSensitive: false), ' ')
+          .replaceAll(RegExp(r'<style[\s\S]*?</style>', caseSensitive: false), ' ')
+          .replaceAll(RegExp(r'<[^>]+>'), ' ')
+          .replaceAll('&nbsp;', ' ')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      final lower = cleanText.toLowerCase();
+      if (lower.contains('could not be verified at this time') ||
+          lower.contains('contact the supplier to confirm')) {
+        return (
+          valid: false,
+          snippet: cleanText,
+          errorMsg:
+              'KRA could not verify that link. Make sure the link uses indexEtimsReceiptData, https://etims.kra.go.ke (live), and a signature without hyphens.',
+        );
+      }
+      if (lower.contains('scu information') ||
+          lower.contains('invoice number') ||
+          lower.contains('receipt signature') ||
+          lower.contains('kracu')) {
+        return (
+          valid: true,
+          snippet: cleanText.length > 260
+              ? '${cleanText.substring(0, 260)}...'
+              : cleanText,
+          errorMsg: '',
+        );
+      }
+      return (
+        valid: false,
+        snippet: cleanText,
+        errorMsg: 'Unexpected response from KRA verification portal.',
+      );
+    }
+
+    try {
+      final first = await probe(uri);
+      if (first.valid) {
+        return EtimsQrVerifyResult(
+          verified: true,
+          checkedUrl: cleanUrl,
+          message: 'Verified live on KRA eTIMS portal!',
+          receiptSnippet: first.snippet,
+        );
+      }
+
+      // Build normalized Live Portal candidate (`indexEtimsReceiptData` + no hyphens)
+      final dataParam = uri.queryParameters['Data'] ?? '';
+      if (dataParam.isNotEmpty) {
+        final normalizedData = dataParam.replaceAll(RegExp(r'[\s\-]+'), '');
+        final candidate = Uri(
+          scheme: 'https',
+          host: uri.host == 'etims-sbx.kra.go.ke'
+              ? 'etims.kra.go.ke'
+              : uri.host,
+          path: '/common/link/etims/receipt/indexEtimsReceiptData',
+          queryParameters: {'Data': normalizedData},
+        );
+        if (candidate.toString() != cleanUrl) {
+          final fallback = await probe(candidate);
+          if (fallback.valid) {
+            return EtimsQrVerifyResult(
+              verified: false,
+              checkedUrl: cleanUrl,
+              suggestedFixedUrl: candidate.toString(),
+              message:
+                  'Found working Live KRA Portal link! Tap Fix & Apply to update the QR URL.',
+              receiptSnippet: fallback.snippet,
+            );
+          }
+        }
+      }
+
+      return EtimsQrVerifyResult(
+        verified: false,
+        checkedUrl: cleanUrl,
+        message: first.errorMsg,
+        receiptSnippet: first.snippet,
+      );
+    } catch (_) {
+      return EtimsQrVerifyResult(
+        verified: false,
+        checkedUrl: cleanUrl,
+        message:
+            'Could not reach etims.kra.go.ke right now. Check internet connection and try again.',
+      );
+    }
   }
 }

@@ -14,17 +14,17 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u13';
+  static const String updateId = '1.2.19-u14';
 
-  static const String versionLabel = 'v1.2.19 · Update #13';
-  static const String releaseDate = '11 Dec 2026';
+  static const String versionLabel = 'v1.2.19 · Update #14';
+  static const String releaseDate = '16 Dec 2026';
   static const String headline =
-      'Crisp Icons Everywhere & Clerk Security Phone Lock';
+      '1-Tap KRA Portal Screenshot & PDF Import + Live QR Verification';
 
   static const List<String> highlights = [
-    'FIXED MISSING ICONS: Replaced all unbundled toolbar and portal icons across both the Owner and Clerk apps so buttons and toolbars always show crisp icons instead of fallback symbols.',
-    'CLERK SECURITY PHONE LOCK: Added Fingerprint / Face / Phone PIN lock to the Clerk app (matching the Owner app), with a guided setup prompt on first launch and instant lock when switching apps or minimizing.',
-    'DASHBOARD & REPORT PROFIT CLARITY: Dashboard Hero, Monthly P&L, and Report Builder clearly separate Operation Costs and Business Expenses so Net Profit makes sense immediately.',
+    'SCAN KRA PORTAL SCREENSHOT OR PDF: Import your eTIMS receipt screenshot or downloaded KRA PDF directly inside the eTIMS form—no copy-paste needed—to auto-fill CU Number, Receipt Signature, Internal Data, and SCU Date.',
+    'LIVE KRA PORTAL QR FIX: Portal receipts (KRACU...) now automatically strip signature hyphens and use the verified live etims.kra.go.ke receipt link so KRA QR scans succeed every time.',
+    'VERIFY ON KRA BEFORE SENDING: Tap "Verify on KRA" inside the eTIMS sheet to confirm the QR link resolves live before exporting your Tax Invoice PDF.',
   ];
 
   static Future<bool> hasUnseenUpdate(LocalStorageService storage) async {

@@ -280,6 +280,39 @@ class OcrBrandedDocResult {
   final int confidence;
 }
 
+/// Structured KRA eTIMS portal screenshot / PDF receipt fields extracted via
+/// on-device ML Kit and/or Cloud Vision.
+class KraeTimsReceiptOcrResult {
+  const KraeTimsReceiptOcrResult({
+    this.cuInvoiceNumber = '',
+    this.scuId = '',
+    this.receiptSignature = '',
+    this.internalData = '',
+    this.sdcDateTime = '',
+    this.sellerPin = '',
+    this.buyerPin = '',
+    this.buyerName = '',
+    this.totalAmount,
+    this.rawText = '',
+    this.enginesUsed = const [],
+  });
+
+  final String cuInvoiceNumber;
+  final String scuId;
+  final String receiptSignature;
+  final String internalData;
+  final String sdcDateTime;
+  final String sellerPin;
+  final String buyerPin;
+  final String buyerName;
+  final double? totalAmount;
+  final String rawText;
+  final List<String> enginesUsed;
+
+  bool get hasEssentialFiscalFields =>
+      receiptSignature.trim().isNotEmpty || cuInvoiceNumber.trim().isNotEmpty;
+}
+
 /// Redundant Consensus OCR & CSV Pipeline matching `ocr-consensus.js`:
 /// - Engine 1: Optional Gemini Vision REST API (when an API key is configured)
 /// - Engine 2: On-device Google ML Kit Latin text recognition + deterministic line parser
@@ -2139,6 +2172,431 @@ Return ONLY valid JSON matching that schema.''';
         lower.contains('network is unreachable') ||
         lower.contains('connection refused') ||
         lower.contains('clientexception');
+  }
+
+  /// Extracts official KRA eTIMS portal receipt fields (`cuInvoiceNumber`,
+  /// `scuId`, `receiptSignature`, `internalData`, `sdcDateTime`, PINs, buyer,
+  /// total) from a KRA portal screenshot or downloaded eTIMS PDF pages.
+  ///
+  /// Uses on-device ML Kit first for instant offline extraction of crisp
+  /// digital portal text (even when copy/paste is disabled on eTIMS) and
+  /// automatically consults Cloud Vision if core SCU fields are incomplete.
+  Future<KraeTimsReceiptOcrResult> extractKraeTimsReceipt(
+    List<OcrImagePage> pages, {
+    String? knownSellerPin,
+    String? apiKeyOverride,
+    void Function(String status)? onProgress,
+  }) async {
+    if (pages.isEmpty) {
+      throw ArgumentError('Select a KRA eTIMS screenshot or PDF first.');
+    }
+
+    final enginesUsed = <String>[];
+    final mlTexts = <String>[];
+    Object? lastError;
+
+    onProgress?.call('Reading KRA eTIMS details on your phone...');
+    for (final page in pages) {
+      final path = page.filePath;
+      if (path != null && path.isNotEmpty) {
+        try {
+          if (_textRecognizer is OcrSpatialRecognizerGateway) {
+            final spatial = _textRecognizer as OcrSpatialRecognizerGateway;
+            final boxes = await spatial.recognizeBoxesFromFile(path);
+            if (boxes.isNotEmpty) {
+              final rows = SpatialOcrParser.reconstructDeskewedRows(boxes);
+              final txt = SpatialOcrParser.rowsToPlainText(rows);
+              if (txt.trim().isNotEmpty) {
+                mlTexts.add(txt.trim());
+                continue;
+              }
+            }
+          }
+          final txt = await _textRecognizer.recognizeTextFromFile(path);
+          if (txt.trim().isNotEmpty) {
+            mlTexts.add(txt.trim());
+          }
+        } catch (err) {
+          lastError ??= err;
+        }
+      }
+    }
+
+    final combinedMlText = mlTexts.join('\n\n');
+    if (combinedMlText.isNotEmpty) {
+      enginesUsed.add('Google ML Kit On-Device');
+    }
+
+    var parsed = parseRawTextToKraeTimsReceipt(
+      combinedMlText,
+      knownSellerPin: knownSellerPin,
+    );
+
+    if (parsed.receiptSignature.isEmpty || parsed.cuInvoiceNumber.isEmpty) {
+      final dataUrls = pages.map((p) => p.dataUrl).toList();
+      final apiKey = getApiKey(apiKeyOverride);
+      Map<String, dynamic>? visionMap;
+      try {
+        onProgress?.call('Running cloud verification read on KRA receipt...');
+        if (apiKey.isNotEmpty) {
+          visionMap = await _runGeminiKraeTimsVision(
+            dataUrls,
+            'gemini-2.5-flash',
+            apiKey,
+          );
+          enginesUsed.add('Gemini Vision');
+        } else {
+          final workerDoc = await _callAuthenticatedWorkerVision(
+            mode: 'document',
+            imgList: dataUrls,
+          );
+          if (workerDoc != null) {
+            enginesUsed.add('Cloud Document Scanner');
+            final blobParts = <String>[
+              (workerDoc['title'] ?? '').toString(),
+              (workerDoc['referenceNumber'] ?? '').toString(),
+              (workerDoc['recipientName'] ?? '').toString(),
+              (workerDoc['recipientKraPin'] ?? '').toString(),
+              (workerDoc['subject'] ?? '').toString(),
+              if (workerDoc['blocks'] is List)
+                ...(workerDoc['blocks'] as List).map((b) {
+                  if (b is Map && b['tableRows'] is List) {
+                    return (b['tableRows'] as List)
+                        .map((r) => r is List ? r.join(' : ') : r.toString())
+                        .join('\n');
+                  }
+                  return b is Map ? (b['text'] ?? '').toString() : b.toString();
+                }),
+            ].where((s) => s.trim().isNotEmpty).join('\n');
+            final fallbackFromCloud = parseRawTextToKraeTimsReceipt(
+              blobParts,
+              knownSellerPin: knownSellerPin,
+            );
+            visionMap = {
+              'cuInvoiceNumber': fallbackFromCloud.cuInvoiceNumber,
+              'scuId': fallbackFromCloud.scuId,
+              'receiptSignature': fallbackFromCloud.receiptSignature,
+              'internalData': fallbackFromCloud.internalData,
+              'sdcDateTime': fallbackFromCloud.sdcDateTime,
+              'sellerPin': fallbackFromCloud.sellerPin,
+              'buyerPin': fallbackFromCloud.buyerPin.isNotEmpty
+                  ? fallbackFromCloud.buyerPin
+                  : (workerDoc['recipientKraPin'] ?? '').toString().trim(),
+              'buyerName': fallbackFromCloud.buyerName.isNotEmpty
+                  ? fallbackFromCloud.buyerName
+                  : (workerDoc['recipientName'] ?? '').toString().trim(),
+              'totalAmount': fallbackFromCloud.totalAmount,
+            };
+          }
+        }
+      } catch (err) {
+        lastError ??= err;
+      }
+
+      if (visionMap != null) {
+        parsed = _mergeKraeTimsOcr(
+          primary: parsed,
+          cloudMap: visionMap,
+          enginesUsed: enginesUsed,
+          rawText: combinedMlText,
+        );
+      }
+    }
+
+    if (!parsed.hasEssentialFiscalFields) {
+      if (lastError != null && _isNetworkUnavailableError(lastError)) {
+        throw StateError(
+          'Could not read the KRA Receipt Signature or CU Number from that image offline. Upload a clear screenshot of the SCU INFORMATION section or the KRA eTIMS PDF.',
+        );
+      }
+      throw StateError(
+        'Could not find a KRA Receipt Signature or CU Invoice Number in that file. Make sure the SCU INFORMATION section is visible.',
+      );
+    }
+
+    return KraeTimsReceiptOcrResult(
+      cuInvoiceNumber: parsed.cuInvoiceNumber,
+      scuId: parsed.scuId,
+      receiptSignature: parsed.receiptSignature,
+      internalData: parsed.internalData,
+      sdcDateTime: parsed.sdcDateTime,
+      sellerPin: parsed.sellerPin,
+      buyerPin: parsed.buyerPin,
+      buyerName: parsed.buyerName,
+      totalAmount: parsed.totalAmount,
+      rawText: parsed.rawText,
+      enginesUsed: enginesUsed,
+    );
+  }
+
+  Future<Map<String, dynamic>> _runGeminiKraeTimsVision(
+    List<String> imgList,
+    String modelName,
+    String apiKey,
+  ) {
+    const prompt = '''
+Extract Kenya KRA eTIMS receipt metadata from this KRA portal screenshot or PDF.
+Return ONLY valid JSON:
+{
+  "cuInvoiceNumber": "e.g. KRACU0200140788/570",
+  "scuId": "e.g. KRACU0200140788",
+  "receiptSignature": "16-char grouped code e.g. IUAO-376W-IOYS-Z7CB",
+  "internalData": "e.g. S5HV-547Z-DFLI-H3ZW-EQGJ-3VMT-6Q",
+  "sdcDateTime": "Date/time string near SCU Information e.g. 16/12/2026 12:26:18",
+  "sellerPin": "11-char seller PIN e.g. P052406510R or empty if not shown",
+  "buyerPin": "11-char client/buyer PIN e.g. P052362260X or empty if not shown",
+  "buyerName": "client name if shown",
+  "totalAmount": 0.0
+}
+Preserve exact characters and join any wrapped hyphenated lines (e.g. IUAO-376W-IOYS-\\nZ7CB -> IUAO-376W-IOYS-Z7CB).''';
+    return _callGeminiVision(
+      imgList,
+      modelName,
+      apiKey,
+      prompt,
+      'KRA eTIMS receipt',
+    );
+  }
+
+  static KraeTimsReceiptOcrResult _mergeKraeTimsOcr({
+    required KraeTimsReceiptOcrResult primary,
+    required Map<String, dynamic> cloudMap,
+    required List<String> enginesUsed,
+    required String rawText,
+  }) {
+    String pickStr(String a, dynamic b) {
+      if (a.trim().isNotEmpty) return a.trim();
+      return (b ?? '').toString().trim();
+    }
+
+    final cuNo = pickStr(
+      primary.cuInvoiceNumber,
+      cloudMap['cuInvoiceNumber'],
+    ).toUpperCase().replaceAll(RegExp(r'\s+'), '');
+    final scuId = pickStr(
+      primary.scuId,
+      cloudMap['scuId'],
+    ).toUpperCase().replaceAll(RegExp(r'\s+'), '');
+    final rawSig = pickStr(
+      primary.receiptSignature,
+      cloudMap['receiptSignature'],
+    );
+    final sig = rawSig.isNotEmpty
+        ? KraTaxCalculator.formatReceiptSignatureForDisplay(rawSig)
+        : '';
+    final intr = pickStr(
+      primary.internalData,
+      cloudMap['internalData'],
+    ).toUpperCase().replaceAll(RegExp(r'\s+'), '');
+    final sdc = pickStr(primary.sdcDateTime, cloudMap['sdcDateTime']);
+    final sellerPin = Restaurant.normalizeKraPin(
+      pickStr(primary.sellerPin, cloudMap['sellerPin']),
+    );
+    final buyerPin = Restaurant.normalizeKraPin(
+      pickStr(primary.buyerPin, cloudMap['buyerPin']),
+    );
+    final buyerName = pickStr(primary.buyerName, cloudMap['buyerName']);
+    final cloudTotal = AppHelpers.parseDouble(cloudMap['totalAmount']);
+
+    return KraeTimsReceiptOcrResult(
+      cuInvoiceNumber: cuNo,
+      scuId: scuId.isNotEmpty ? scuId : (cuNo.split('/').first),
+      receiptSignature: sig,
+      internalData: intr,
+      sdcDateTime: sdc,
+      sellerPin: sellerPin,
+      buyerPin: buyerPin,
+      buyerName: buyerName,
+      totalAmount: primary.totalAmount ?? (cloudTotal > 0 ? cloudTotal : null),
+      rawText: rawText,
+      enginesUsed: enginesUsed,
+    );
+  }
+
+  /// Deterministic offline regex parser for KRA eTIMS portal screenshots and
+  /// PDFs (handles wrapped lines inside `Receipt Signature` and `Internal Data`).
+  static KraeTimsReceiptOcrResult parseRawTextToKraeTimsReceipt(
+    String rawText, {
+    String? knownSellerPin,
+  }) {
+    if (rawText.trim().isEmpty) {
+      return const KraeTimsReceiptOcrResult();
+    }
+
+    // Rejoin hyphenated/slashed wraps and mid-token wraps across lines so
+    // `IUAO-376W-IOYS-\nZ7CB`, `3\nVMT-6Q`, and `KRACU0200140788/\n570`
+    // are always matched cleanly.
+    final unwrapped = rawText
+        .replaceAll('\r\n', '\n')
+        .replaceAll(RegExp(r'-\s*\n\s*'), '-')
+        .replaceAll(RegExp(r'/\s*\n\s*'), '/')
+        .replaceAllMapped(
+          RegExp(r'(-[A-Z0-9]{1,3})\s*\n\s*([A-Z0-9]{1,3}-)', caseSensitive: false),
+          (m) => '${m.group(1)}${m.group(2)}',
+        );
+
+    // 1. CU Invoice Number & SCU ID (e.g. KRACU0200140788/570)
+    var cuNo = '';
+    var scuId = '';
+    final cuWithReceiptMatch = RegExp(
+      r'\b((?:KRACU|KRA)[A-Z0-9]{6,20}\s*/\s*\d+)\b',
+      caseSensitive: false,
+    ).firstMatch(unwrapped);
+    if (cuWithReceiptMatch != null) {
+      cuNo = cuWithReceiptMatch
+          .group(1)!
+          .toUpperCase()
+          .replaceAll(RegExp(r'\s+'), '');
+      scuId = cuNo.split('/').first;
+    } else {
+      final scuOnlyMatch = RegExp(
+        r'\b(KRACU[A-Z0-9]{6,20})\b',
+        caseSensitive: false,
+      ).firstMatch(unwrapped);
+      if (scuOnlyMatch != null) {
+        scuId = scuOnlyMatch.group(1)!.toUpperCase();
+        cuNo = scuId;
+      }
+    }
+
+    // 2. Internal Data (6-7 hyphenated chunks e.g. S5HV-547Z-DFLI-H3ZW-EQGJ-3VMT-6Q)
+    var internalData = '';
+    final intrLabelMatch = RegExp(
+      r'Internal\s+Data\s*[:\-]?\s*([A-Z0-9]{3,5}(?:\s*-\s*[A-Z0-9]{2,5}){4,8})',
+      caseSensitive: false,
+    ).firstMatch(unwrapped);
+    if (intrLabelMatch != null) {
+      internalData = intrLabelMatch
+          .group(1)!
+          .toUpperCase()
+          .replaceAll(RegExp(r'\s+'), '');
+    } else {
+      final intrMatch = RegExp(
+        r'\b([A-Z0-9]{4}(?:-[A-Z0-9]{4}){4,5}-[A-Z0-9]{2,4})\b',
+        caseSensitive: false,
+      ).firstMatch(unwrapped);
+      if (intrMatch != null) {
+        internalData = intrMatch.group(1)!.toUpperCase();
+      }
+    }
+
+    // 3. Receipt Signature (4x4 hyphenated or 16-char alphanumeric)
+    var receiptSignature = '';
+    final sigLabelMatch = RegExp(
+      r'Receipt\s+Signature\s*[:\-]?\s*([A-Z0-9]{4}\s*-?\s*[A-Z0-9]{4}\s*-?\s*[A-Z0-9]{4}\s*-?\s*[A-Z0-9]{4})',
+      caseSensitive: false,
+    ).firstMatch(unwrapped);
+    if (sigLabelMatch != null) {
+      receiptSignature = KraTaxCalculator.formatReceiptSignatureForDisplay(
+        sigLabelMatch.group(1)!,
+      );
+    } else {
+      final masked = internalData.isNotEmpty
+          ? unwrapped.replaceAll(internalData, ' ')
+          : unwrapped;
+      final genericSig = RegExp(
+        r'\b([A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})\b',
+        caseSensitive: false,
+      ).firstMatch(masked);
+      if (genericSig != null) {
+        receiptSignature = KraTaxCalculator.formatReceiptSignatureForDisplay(
+          genericSig.group(1)!,
+        );
+      }
+    }
+
+    // 4. SDC / SCU DateTime
+    var sdcDateTime = '';
+    final dateMatch = RegExp(
+      r'(?:SCU\s+INFORMATION[\s\S]{0,80})?Date\s*[:\-]?\s*(\d{2}[/\-]\d{2}[/\-]\d{4}(?:\s+\d{2}:\d{2}(?::\d{2})?)?)',
+      caseSensitive: false,
+    ).firstMatch(unwrapped);
+    if (dateMatch != null) {
+      sdcDateTime = dateMatch.group(1)!.trim();
+    }
+
+    // 5. Buyer & Seller KRA PINs + Buyer Name
+    var buyerPin = '';
+    var sellerPin = Restaurant.normalizeKraPin(knownSellerPin);
+    final clientPinMatch = RegExp(
+      r'(?:CLIENT\s*PIN|INVOICE\s+TO[\s\S]{0,40}?PIN)\s*[:\-]?\s*([PA]\d{9}[A-Z])',
+      caseSensitive: false,
+    ).firstMatch(unwrapped);
+    if (clientPinMatch != null) {
+      buyerPin = Restaurant.normalizeKraPin(clientPinMatch.group(1));
+    }
+
+    final sellerPinMatch = RegExp(
+      r'(?:INVOICE\s+FROM|SELLER|SUPPLIER)[\s\S]{0,40}?PIN\s*[:\-]?\s*([PA]\d{9}[A-Z])',
+      caseSensitive: false,
+    ).firstMatch(unwrapped);
+    if (sellerPinMatch != null) {
+      sellerPin = Restaurant.normalizeKraPin(sellerPinMatch.group(1));
+    } else if (sellerPin.isEmpty) {
+      for (final m in RegExp(r'\b([PA]\d{9}[A-Z])\b').allMatches(unwrapped)) {
+        final pin = m.group(1)!.toUpperCase();
+        if (pin != buyerPin) {
+          sellerPin = pin;
+          break;
+        }
+      }
+    }
+
+    var buyerName = '';
+    final clientNameMatch = RegExp(
+      r'CLIENT\s*NAME\s*[:\-]\s*([^\r\n]+)',
+      caseSensitive: false,
+    ).firstMatch(unwrapped);
+    if (clientNameMatch != null) {
+      buyerName = clientNameMatch.group(1)!.trim();
+    } else {
+      final invToNameMatch = RegExp(
+        r'INVOICE\s+TO[\s\S]{0,70}?NAME\s*[:\-]\s*([^\r\n]+)',
+        caseSensitive: false,
+      ).firstMatch(unwrapped);
+      if (invToNameMatch != null) {
+        buyerName = invToNameMatch.group(1)!.trim();
+      }
+    }
+
+    // 6. Total Amount
+    double? totalAmount;
+    for (final rx in [
+      RegExp(
+        r'(?:^|\n)\s*Totals?\s*[:\-]?\s*(?:KSh|KES)?\s*([\d,]+(?:\.\d{1,2})?)',
+        caseSensitive: false,
+      ),
+      RegExp(
+        r'TOTAL\s+TAXABLE[^\d\n]*([\d,]+(?:\.\d{1,2})?)',
+        caseSensitive: false,
+      ),
+      RegExp(
+        r'Total\s+Amt[\s\S]{0,60}?(?:KSh|KES)\s*([\d,]+(?:\.\d{1,2})?)',
+        caseSensitive: false,
+      ),
+    ]) {
+      final m = rx.firstMatch(unwrapped);
+      if (m != null) {
+        final parsedNum = _parseFormattedNumber(m.group(1));
+        if (parsedNum > 0) {
+          totalAmount = parsedNum;
+          break;
+        }
+      }
+    }
+
+    return KraeTimsReceiptOcrResult(
+      cuInvoiceNumber: cuNo,
+      scuId: scuId,
+      receiptSignature: receiptSignature,
+      internalData: internalData,
+      sdcDateTime: sdcDateTime,
+      sellerPin: sellerPin,
+      buyerPin: buyerPin,
+      buyerName: buyerName,
+      totalAmount: totalAmount,
+      rawText: rawText,
+    );
   }
 
   static Map<String, dynamic> _mergeDocketPagePayloads(
