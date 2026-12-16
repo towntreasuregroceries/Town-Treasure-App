@@ -122,6 +122,17 @@ void main() {
       final live = await oscu.verifyEtimsQrUrl(broken.suggestedFixedUrl!);
       expect(live.verified, isTrue);
       expect(live.message, contains('Verified live'));
+
+      // Also verifies OCR look-alike `1` vs `I` auto-correction (`1OYS` -> `IOYS`)
+      final typoOcr = await oscu.verifyEtimsQrUrl(
+        'https://etims.kra.go.ke/common/link/etims/receipt/indexEtimsReceiptData?Data=P052406510R00IUAO376W1OYSZ7CB',
+      );
+      expect(typoOcr.verified, isFalse);
+      expect(typoOcr.suggestedFixedSignature, 'IUAO-376W-IOYS-Z7CB');
+      expect(
+        typoOcr.suggestedFixedUrl,
+        'https://etims.kra.go.ke/common/link/etims/receipt/indexEtimsReceiptData?Data=P052406510R00IUAO376WIOYSZ7CB',
+      );
     });
   });
 
@@ -353,6 +364,123 @@ Receipt Signature IUAO-376W-IOYS-Z7CB
         expect(
           vault.invoices.first.etimsIntrData,
           'S5HV-547Z-DFLI-H3ZW-EQGJ-3VMT-6Q',
+        );
+      },
+    );
+
+    testWidgets(
+      'Screenshot OCR auto-corrects look-alike signature 1OYS to IOYS via live KRA check',
+      (tester) async {
+        final storage = _InMemoryStorage();
+        final vault = VaultRepository(
+          cryptoService: CryptoService(),
+          localStorage: storage,
+          supabase: FakeSupabaseGateway(),
+          syncDebounceDuration: const Duration(milliseconds: 10),
+        );
+        addTearDown(vault.dispose);
+
+        await vault.saveKraProfile(
+          const KraCompanyProfile(
+            sellerKraPin: 'P052406510R',
+            etimsBranchId: '00',
+            vatRegistered: false,
+            oscuSandbox: true,
+          ),
+        );
+        await vault.setRestaurants(
+          const [Restaurant(id: 'r1', name: 'Thrive crafter')],
+          sync: false,
+        );
+        await vault.setInvoices([
+          Invoice(
+            id: 'inv-1',
+            number: 'TTG-8F2R',
+            restaurantId: 'r1',
+            restaurantName: 'Thrive crafter',
+            date: DateTime.now().toIso8601String().substring(0, 10),
+            totalSell: 4500,
+          ),
+        ], sync: false);
+
+        final ocr = OcrConsensusService(
+          textRecognizer: _FakeTextRecognizer('''
+SCU INFORMATION
+Date 16/12/2026
+Invoice Number KRACU0200140788/570
+Internal Data S5HV-547Z-DFLI-H3ZW-EQGJ-3VMT-6Q
+Receipt Signature IUAO-376W-1OYS-Z7CB
+'''),
+          imagePicker: _FakeImagePicker(),
+          pdfPicker: _FakePdfPicker(),
+        );
+        addTearDown(ocr.dispose);
+
+        final httpClient = MockClient((req) async {
+          if (req.url.toString().contains('indexEtimsReceiptData') &&
+              req.url.queryParameters['Data'] == 'P052406510R00IUAO376WIOYSZ7CB') {
+            return http.Response(
+              '<html><body>eTiMS Town Treasure Limited Invoice Number : KRACU0200140788/570 SCU INFORMATION</body></html>',
+              200,
+            );
+          }
+          return http.Response(
+            '<html><body>The invoice could not be verified at this time.</body></html>',
+            200,
+          );
+        });
+        final oscu = KraOscuService(
+          supabase: FakeSupabaseGateway(),
+          httpClient: httpClient,
+        );
+
+        await tester.pumpWidget(
+          ChangeNotifierProvider<VaultRepository>.value(
+            value: vault,
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) => FilledButton(
+                    onPressed: () => KraTaxCenterScreen.showInvoiceEtimsSheet(
+                      ctx,
+                      vault: vault,
+                      invoice: vault.invoices.first,
+                      oscuService: oscu,
+                      ocrService: ocr,
+                    ),
+                    child: const Text('Open eTIMS'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open eTIMS'));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const Key('btn_import_kra_screenshot')),
+        );
+        await tester.tap(find.byKey(const Key('btn_import_kra_screenshot')));
+        await tester.pumpAndSettle();
+
+        final sigField = tester.widget<TextField>(
+          find.byKey(const Key('field_etims_rcpt_sign')),
+        );
+        final qrField = tester.widget<TextField>(
+          find.byKey(const Key('field_etims_qr_url')),
+        );
+        expect(sigField.controller!.text, 'IUAO-376W-IOYS-Z7CB');
+        expect(
+          qrField.controller!.text,
+          'https://etims.kra.go.ke/common/link/etims/receipt/indexEtimsReceiptData?Data=P052406510R00IUAO376WIOYSZ7CB',
+        );
+        expect(
+          find.textContaining('auto-corrected OCR look-alike to IUAO-376W-IOYS-Z7CB'),
+          findsOneWidget,
         );
       },
     );

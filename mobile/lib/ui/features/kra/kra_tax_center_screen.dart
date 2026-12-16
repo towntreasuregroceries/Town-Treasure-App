@@ -412,11 +412,41 @@ class KraTaxCenterScreen extends StatefulWidget {
                     );
                   }
 
+                  EtimsQrVerifyResult? autoVerify;
+                  if (builtQr.isNotEmpty) {
+                    final verifyRes = await oscu.verifyEtimsQrUrl(builtQr);
+                    if (!ctx.mounted) return;
+                    if (verifyRes.verified) {
+                      autoVerify = verifyRes;
+                    } else if (verifyRes.suggestedFixedUrl != null) {
+                      final fixedUrl = verifyRes.suggestedFixedUrl!;
+                      final fixedSig = verifyRes.suggestedFixedSignature;
+                      if (fixedSig != null && fixedSig.isNotEmpty) {
+                        signCtrl.text = fixedSig;
+                      }
+                      qrCtrl.text = fixedUrl;
+                      manualPortalMode =
+                          fixedUrl.contains('indexEtimsReceiptData');
+                      manualSandbox =
+                          fixedUrl.contains('etims-sbx.kra.go.ke');
+                      autoVerify = EtimsQrVerifyResult(
+                        verified: true,
+                        checkedUrl: fixedUrl,
+                        message: fixedSig != null
+                            ? 'Verified live on KRA (auto-corrected OCR look-alike to $fixedSig)!'
+                            : 'Verified live on KRA eTIMS portal!',
+                        receiptSnippet: verifyRes.receiptSnippet,
+                      );
+                    } else {
+                      autoVerify = verifyRes;
+                    }
+                  }
+
                   setSheetState(() {
                     isReadingOcr = false;
                     ocrHasMismatch = hasMismatch;
                     ocrBanner = notes.join('\n');
-                    qrVerifyResult = null;
+                    qrVerifyResult = autoVerify;
                   });
                 } catch (e) {
                   if (ctx.mounted) {
@@ -469,6 +499,30 @@ class KraTaxCenterScreen extends StatefulWidget {
                 });
                 final res = await oscu.verifyEtimsQrUrl(targetUrl);
                 if (!ctx.mounted) return;
+                if (!res.verified && res.suggestedFixedUrl != null) {
+                  final fixedUrl = res.suggestedFixedUrl!;
+                  final fixedSig = res.suggestedFixedSignature;
+                  if (fixedSig != null && fixedSig.isNotEmpty) {
+                    signCtrl.text = fixedSig;
+                  }
+                  qrCtrl.text = fixedUrl;
+                  setSheetState(() {
+                    isVerifyingQr = false;
+                    manualPortalMode =
+                        fixedUrl.contains('indexEtimsReceiptData');
+                    manualSandbox =
+                        fixedUrl.contains('etims-sbx.kra.go.ke');
+                    qrVerifyResult = EtimsQrVerifyResult(
+                      verified: true,
+                      checkedUrl: fixedUrl,
+                      message: fixedSig != null
+                          ? 'Auto-corrected look-alike character to $fixedSig & verified live on KRA!'
+                          : 'Auto-updated to Live KRA Portal link & verified!',
+                      receiptSnippet: res.receiptSnippet,
+                    );
+                  });
+                  return;
+                }
                 setSheetState(() {
                   isVerifyingQr = false;
                   qrVerifyResult = res;
@@ -1463,7 +1517,13 @@ class KraTaxCenterScreen extends StatefulWidget {
                                   onPressed: () {
                                     final fixed =
                                         qrVerifyResult!.suggestedFixedUrl!;
+                                    final fixedSig =
+                                        qrVerifyResult!.suggestedFixedSignature;
                                     setSheetState(() {
+                                      if (fixedSig != null &&
+                                          fixedSig.isNotEmpty) {
+                                        signCtrl.text = fixedSig;
+                                      }
                                       qrCtrl.text = fixed;
                                       manualPortalMode =
                                           fixed.contains('indexEtimsReceiptData');

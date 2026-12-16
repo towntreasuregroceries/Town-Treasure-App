@@ -47,6 +47,7 @@ class EtimsQrVerifyResult {
     required this.checkedUrl,
     required this.message,
     this.suggestedFixedUrl,
+    this.suggestedFixedSignature,
     this.receiptSnippet = '',
   });
 
@@ -54,6 +55,7 @@ class EtimsQrVerifyResult {
   final String checkedUrl;
   final String message;
   final String? suggestedFixedUrl;
+  final String? suggestedFixedSignature;
   final String receiptSnippet;
 }
 
@@ -393,17 +395,22 @@ class KraOscuService {
       }
 
       // Build normalized Live Portal candidate (`indexEtimsReceiptData` + no hyphens)
+      // plus common OCR-confusable swaps (`1<->I`, `0<->O`, `5<->S`, `8<->B`).
       final dataParam = uri.queryParameters['Data'] ?? '';
       if (dataParam.isNotEmpty) {
         final normalizedData = dataParam.replaceAll(RegExp(r'[\s\-]+'), '');
-        final candidate = Uri(
-          scheme: 'https',
-          host: uri.host == 'etims-sbx.kra.go.ke'
-              ? 'etims.kra.go.ke'
-              : uri.host,
-          path: '/common/link/etims/receipt/indexEtimsReceiptData',
-          queryParameters: {'Data': normalizedData},
-        );
+        final baseHost = uri.host == 'etims-sbx.kra.go.ke'
+            ? 'etims.kra.go.ke'
+            : uri.host;
+
+        Uri buildPortalUri(String data) => Uri(
+              scheme: 'https',
+              host: baseHost,
+              path: '/common/link/etims/receipt/indexEtimsReceiptData',
+              queryParameters: {'Data': data},
+            );
+
+        final candidate = buildPortalUri(normalizedData);
         if (candidate.toString() != cleanUrl) {
           final fallback = await probe(candidate);
           if (fallback.valid) {
@@ -415,6 +422,37 @@ class KraOscuService {
                   'Found working Live KRA Portal link! Tap Fix & Apply to update the QR URL.',
               receiptSnippet: fallback.snippet,
             );
+          }
+        }
+
+        // If Data starts with 11-char PIN + 2-char branch (13 chars) + 16-char sig
+        if (normalizedData.length == 29) {
+          final prefix = normalizedData.substring(0, 13);
+          final sig = normalizedData.substring(13).toUpperCase();
+          final variants = _buildConfusableSignatureVariants(sig, maxCount: 10);
+          if (variants.isNotEmpty) {
+            final results = await Future.wait(
+              variants.map((vSig) async {
+                final u = buildPortalUri('$prefix$vSig');
+                final r = await probe(u);
+                return (sig: vSig, url: u.toString(), res: r);
+              }),
+            );
+            for (final hit in results) {
+              if (hit.res.valid) {
+                final formattedSig =
+                    KraTaxCalculator.formatReceiptSignatureForDisplay(hit.sig);
+                return EtimsQrVerifyResult(
+                  verified: false,
+                  checkedUrl: cleanUrl,
+                  suggestedFixedUrl: hit.url,
+                  suggestedFixedSignature: formattedSig,
+                  message:
+                      'Found verified KRA match ($formattedSig)! Tap Fix & Apply to update.',
+                  receiptSnippet: hit.res.snippet,
+                );
+              }
+            }
           }
         }
       }
@@ -433,5 +471,41 @@ class KraOscuService {
             'Could not reach etims.kra.go.ke right now. Check internet connection and try again.',
       );
     }
+  }
+
+  static List<String> _buildConfusableSignatureVariants(
+    String sig, {
+    int maxCount = 10,
+  }) {
+    const swaps = <String, String>{
+      '1': 'I',
+      'I': '1',
+      '0': 'O',
+      'O': '0',
+      '5': 'S',
+      'S': '5',
+      '8': 'B',
+      'B': '8',
+    };
+    final out = <String>[];
+    final seen = <String>{sig};
+    // Priority 1: single-character swaps on `1/I` and `0/O` first, then `5/S`, `8/B`.
+    for (final priorityGroup in const [
+      {'1', 'I', '0', 'O'},
+      {'5', 'S', '8', 'B'},
+    ]) {
+      for (var i = 0; i < sig.length; i++) {
+        final ch = sig[i];
+        if (!priorityGroup.contains(ch)) continue;
+        final alt = swaps[ch];
+        if (alt == null) continue;
+        final next = '${sig.substring(0, i)}$alt${sig.substring(i + 1)}';
+        if (seen.add(next)) {
+          out.add(next);
+          if (out.length >= maxCount) return out;
+        }
+      }
+    }
+    return out;
   }
 }
