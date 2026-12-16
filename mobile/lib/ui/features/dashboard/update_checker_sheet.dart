@@ -448,7 +448,9 @@ class _UpdateCheckerSheetState extends State<UpdateCheckerSheet> {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          'Installed · ${LatestUpdateNotes.versionLabel}',
+                          _instantPatchReport?.currentPatchNumber != null
+                              ? 'Installed · v1.2.19 · Update #${_instantPatchReport!.currentPatchNumber}'
+                              : 'Installed · ${LatestUpdateNotes.versionLabel}',
                           style: const TextStyle(
                             fontWeight: FontWeight.w700,
                             fontSize: 12.5,

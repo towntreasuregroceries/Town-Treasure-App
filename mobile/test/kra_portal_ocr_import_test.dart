@@ -485,9 +485,9 @@ Receipt Signature IUAO-376W-1OYS-Z7CB
       },
     );
 
-    test('LatestUpdateNotes reflects Update #14 without internal vendor strings', () {
-      expect(LatestUpdateNotes.updateId, '1.2.19-u14');
-      expect(LatestUpdateNotes.highlights.length, 3);
+    test('LatestUpdateNotes reflects Update #16 without internal vendor strings', () {
+      expect(LatestUpdateNotes.updateId, '1.2.19-u16');
+      expect(LatestUpdateNotes.highlights.length, 4);
       final combined = [
         LatestUpdateNotes.versionLabel,
         LatestUpdateNotes.headline,
