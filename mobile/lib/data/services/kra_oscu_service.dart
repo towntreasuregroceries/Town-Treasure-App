@@ -429,7 +429,7 @@ class KraOscuService {
         if (normalizedData.length == 29) {
           final prefix = normalizedData.substring(0, 13);
           final sig = normalizedData.substring(13).toUpperCase();
-          final variants = _buildConfusableSignatureVariants(sig, maxCount: 10);
+          final variants = _buildConfusableSignatureVariants(sig, maxCount: 24);
           if (variants.isNotEmpty) {
             final results = await Future.wait(
               variants.map((vSig) async {
@@ -475,7 +475,7 @@ class KraOscuService {
 
   static List<String> _buildConfusableSignatureVariants(
     String sig, {
-    int maxCount = 10,
+    int maxCount = 24,
   }) {
     const swaps = <String, String>{
       '1': 'I',
@@ -486,20 +486,47 @@ class KraOscuService {
       'S': '5',
       '8': 'B',
       'B': '8',
+      '2': 'Z',
+      'Z': '2',
     };
     final out = <String>[];
     final seen = <String>{sig};
-    // Priority 1: single-character swaps on `1/I` and `0/O` first, then `5/S`, `8/B`.
+    final singleEditIndices = <int>[];
+
+    // Priority 1: single-character swaps, prioritizing digit->letter (`1->I`, `0->O`)
+    // then letter->digit (`I->1`, `O->0`), then `5/8/2` and `S/B/Z`.
     for (final priorityGroup in const [
-      {'1', 'I', '0', 'O'},
-      {'5', 'S', '8', 'B'},
+      {'1', '0'},
+      {'I', 'O'},
+      {'5', '8', '2'},
+      {'S', 'B', 'Z'},
     ]) {
       for (var i = 0; i < sig.length; i++) {
         final ch = sig[i];
         if (!priorityGroup.contains(ch)) continue;
         final alt = swaps[ch];
         if (alt == null) continue;
+        singleEditIndices.add(i);
         final next = '${sig.substring(0, i)}$alt${sig.substring(i + 1)}';
+        if (seen.add(next)) {
+          out.add(next);
+          if (out.length >= maxCount) return out;
+        }
+      }
+    }
+
+    // Priority 2: 2-character combinations among confusable positions (e.g. `10YS` -> `IOYS`).
+    for (var a = 0; a < singleEditIndices.length; a++) {
+      for (var b = a + 1; b < singleEditIndices.length; b++) {
+        final i = singleEditIndices[a];
+        final j = singleEditIndices[b];
+        final altI = swaps[sig[i]];
+        final altJ = swaps[sig[j]];
+        if (altI == null || altJ == null) continue;
+        final chars = sig.split('');
+        chars[i] = altI;
+        chars[j] = altJ;
+        final next = chars.join();
         if (seen.add(next)) {
           out.add(next);
           if (out.length >= maxCount) return out;

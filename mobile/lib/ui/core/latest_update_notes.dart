@@ -14,17 +14,17 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u16';
+  static const String updateId = '1.2.19-u17';
 
-  static const String versionLabel = 'v1.2.19 · Update #16';
-  static const String releaseDate = '16 Dec 2026';
+  static const String versionLabel = 'v1.2.19 · Update #17';
+  static const String releaseDate = '17 Dec 2026';
   static const String headline =
-      '1-Tap KRA Portal OCR Auto-Correction + Live QR Verification';
+      'Cloud Vision Primary KRA Portal OCR + Enhanced Offline Redundancy';
 
   static const List<String> highlights = [
-    'OCR LOOK-ALIKE AUTO-FIX: Automatically detects and fixes OCR look-alike characters (1/I, 0/O, 5/S, 8/B) in KRA Receipt Signatures by verifying live against etims.kra.go.ke.',
+    'CLOUD VISION PRIMARY + LOCAL FALLBACK: KRA eTIMS portal screenshots and PDFs now use high-accuracy Cloud Vision first, with contrast-enhanced on-device OCR as automatic offline redundancy.',
+    'MULTI-CHAR LOOK-ALIKE AUTO-FIX: Live KRA verification now detects and corrects up to 2 look-alike OCR typos (1/I, 0/O, 5/S, 8/B, 2/Z) in Receipt Signatures automatically.',
     'SCAN KRA PORTAL SCREENSHOT OR PDF: Import your eTIMS receipt screenshot or downloaded KRA PDF directly inside the eTIMS form—no copy-paste needed—to auto-fill CU Number, Receipt Signature, Internal Data, and SCU Date.',
-    'LIVE KRA PORTAL QR FIX: Portal receipts (KRACU...) now automatically strip signature hyphens and use the verified live etims.kra.go.ke receipt link so KRA QR scans succeed every time.',
     'VERIFY ON KRA BEFORE SENDING: Tap "Verify on KRA" inside the eTIMS sheet to confirm the QR link resolves live before exporting your Tax Invoice PDF.',
   ];
 

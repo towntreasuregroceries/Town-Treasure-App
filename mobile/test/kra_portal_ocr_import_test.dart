@@ -485,8 +485,74 @@ Receipt Signature IUAO-376W-1OYS-Z7CB
       },
     );
 
-    test('LatestUpdateNotes reflects Update #16 without internal vendor strings', () {
-      expect(LatestUpdateNotes.updateId, '1.2.19-u16');
+    test('Gemini Vision is primary for KRA eTIMS OCR and overrides ML Kit misreads', () async {
+      var geminiCalled = false;
+      final client = MockClient((req) async {
+        if (req.url.host == 'generativelanguage.googleapis.com') {
+          geminiCalled = true;
+          return http.Response(
+            '{"candidates":[{"content":{"parts":[{"text":"{\\"cuInvoiceNumber\\":\\"KRACU0200140788/570\\",\\"scuId\\":\\"KRACU0200140788\\",\\"receiptSignature\\":\\"IUAO-376W-IOYS-Z7CB\\",\\"internalData\\":\\"S5HV-547Z-DFLI-H3ZW-EQGJ-3VMT-6Q\\",\\"sdcDateTime\\":\\"16/12/2026 12:26:18\\",\\"sellerPin\\":\\"P052406510R\\",\\"buyerPin\\":\\"\\",\\"buyerName\\":\\"Thrive crafter\\",\\"totalAmount\\":4500}"}]}}]}',
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final ocr = OcrConsensusService(
+        httpClient: client,
+        geminiApiKey: 'test-key',
+        textRecognizer: _FakeTextRecognizer('''
+Invoice Number KRACU0200140788/570
+Receipt Signature IUAO-376W-1OYS-Z7CB
+'''),
+      );
+      addTearDown(ocr.dispose);
+
+      final result = await ocr.extractKraeTimsReceipt([
+        OcrImagePage(
+          dataUrl: 'data:image/jpeg;base64,/9j/4AAQ',
+          bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]),
+          filePath: 'fake_kra.jpg',
+        ),
+      ]);
+
+      expect(geminiCalled, isTrue);
+      expect(result.enginesUsed.first, 'Gemini Vision');
+      expect(result.receiptSignature, 'IUAO-376W-IOYS-Z7CB');
+      expect(result.cuInvoiceNumber, 'KRACU0200140788/570');
+    });
+
+    test('verifyEtimsQrUrl auto-corrects 2-char look-alike 10YS to IOYS', () async {
+      final client = MockClient((req) async {
+        if (req.url.queryParameters['Data'] == 'P052406510R00IUAO376WIOYSZ7CB') {
+          return http.Response(
+            '<html><body>eTiMS Town Treasure Limited Invoice Number : KRACU0200140788/570 SCU INFORMATION</body></html>',
+            200,
+          );
+        }
+        return http.Response(
+          '<html><body>The invoice could not be verified at this time.</body></html>',
+          200,
+        );
+      });
+
+      final oscu = KraOscuService(
+        supabase: FakeSupabaseGateway(),
+        httpClient: client,
+      );
+      final res = await oscu.verifyEtimsQrUrl(
+        'https://etims.kra.go.ke/common/link/etims/receipt/indexEtimsReceiptData?Data=P052406510R00IUAO376W10YSZ7CB',
+      );
+      expect(res.verified, isFalse);
+      expect(res.suggestedFixedSignature, 'IUAO-376W-IOYS-Z7CB');
+      expect(
+        res.suggestedFixedUrl,
+        'https://etims.kra.go.ke/common/link/etims/receipt/indexEtimsReceiptData?Data=P052406510R00IUAO376WIOYSZ7CB',
+      );
+    });
+
+    test('LatestUpdateNotes reflects Update #17 without internal vendor strings', () {
+      expect(LatestUpdateNotes.updateId, '1.2.19-u17');
       expect(LatestUpdateNotes.highlights.length, 4);
       final combined = [
         LatestUpdateNotes.versionLabel,

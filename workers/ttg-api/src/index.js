@@ -956,6 +956,15 @@ Compare DOCKET_A and DOCKET_B inside the <untrusted_docket_data> JSON payload (a
 Return ONLY valid JSON:
 {"is_duplicate":false,"confidence_percentage":0,"determination":"DISTINCT_ORDER","explanation":"","recommended_action":"ALLOW"}${ANTI_INJECTION_SYSTEM_FOOTER}`;
   }
+  if (mode === 'kra_etims') {
+    return `You are a precision Kenya KRA eTIMS portal receipt extractor for Town Treasure Limited.
+Analyze this KRA eTIMS portal screenshot or PDF (${isMultiPage ? `${pageCount} pages` : 'single page'}) and extract the exact fiscal metadata.
+CRITICAL INSTRUCTIONS:
+- Preserve exact alphanumeric characters in Receipt Signature and Internal Data. Carefully distinguish look-alike characters in sans-serif fonts: digit 1 vs uppercase letter I, digit 0 vs uppercase letter O, 5 vs S, 8 vs B, 2 vs Z.
+- Join any wrapped hyphenated or slashed lines (e.g. "IUAO-376W-IOYS-\\nZ7CB" -> "IUAO-376W-IOYS-Z7CB", "KRACU0200140788/\\n570" -> "KRACU0200140788/570").
+- Return ONLY valid JSON:
+{"cuInvoiceNumber":"","scuId":"","receiptSignature":"","internalData":"","sdcDateTime":"","sellerPin":"","buyerPin":"","buyerName":"","totalAmount":0.0}${ANTI_INJECTION_SYSTEM_FOOTER}`;
+  }
   return null;
 }
 

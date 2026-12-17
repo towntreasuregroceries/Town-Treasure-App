@@ -2177,10 +2177,13 @@ Return ONLY valid JSON matching that schema.''';
   /// Extracts official KRA eTIMS portal receipt fields (`cuInvoiceNumber`,
   /// `scuId`, `receiptSignature`, `internalData`, `sdcDateTime`, PINs, buyer,
   /// total) from a KRA portal screenshot or downloaded eTIMS PDF pages.
+  /// Extracts KRA eTIMS portal receipt metadata from a portal screenshot or PDF.
   ///
-  /// Uses on-device ML Kit first for instant offline extraction of crisp
-  /// digital portal text (even when copy/paste is disabled on eTIMS) and
-  /// automatically consults Cloud Vision if core SCU fields are incomplete.
+  /// Uses Gemini Vision (via explicit API key or authenticated Town Treasure
+  /// Worker `POST /ai/vision` mode `kra_etims`) as the **primary** extractor
+  /// for maximum accuracy on sans-serif SCU codes, and falls back to
+  /// localized on-device ML Kit (with contrast/upscale enhancement) when
+  /// offline or if Cloud Vision is unavailable/incomplete.
   Future<KraeTimsReceiptOcrResult> extractKraeTimsReceipt(
     List<OcrImagePage> pages, {
     String? knownSellerPin,
@@ -2192,113 +2195,195 @@ Return ONLY valid JSON matching that schema.''';
     }
 
     final enginesUsed = <String>[];
-    final mlTexts = <String>[];
+    final dataUrls = pages.map((p) => p.dataUrl).toList();
+    final apiKey = getApiKey(apiKeyOverride);
     Object? lastError;
 
-    onProgress?.call('Reading KRA eTIMS details on your phone...');
-    for (final page in pages) {
-      final path = page.filePath;
-      if (path != null && path.isNotEmpty) {
-        try {
-          if (_textRecognizer is OcrSpatialRecognizerGateway) {
-            final spatial = _textRecognizer as OcrSpatialRecognizerGateway;
-            final boxes = await spatial.recognizeBoxesFromFile(path);
-            if (boxes.isNotEmpty) {
-              final rows = SpatialOcrParser.reconstructDeskewedRows(boxes);
-              final txt = SpatialOcrParser.rowsToPlainText(rows);
-              if (txt.trim().isNotEmpty) {
-                mlTexts.add(txt.trim());
-                continue;
-              }
+    // ── Engine 1 (Primary): Gemini Vision ───────────────────────────────────
+    Map<String, dynamic>? visionMap;
+    try {
+      onProgress?.call('Reading KRA eTIMS receipt with Gemini Vision...');
+      if (apiKey.isNotEmpty) {
+        const geminiModels = [
+          'gemini-2.5-flash',
+          'gemini-3-flash-preview',
+          'gemini-flash-lite-latest',
+        ];
+        for (final model in geminiModels) {
+          try {
+            final candidate = await _runGeminiKraeTimsVision(
+              dataUrls,
+              model,
+              apiKey,
+            );
+            final parsedCandidate = _kraResultFromVisionMap(
+              candidate,
+              knownSellerPin: knownSellerPin,
+              enginesUsed: const ['Gemini Vision'],
+            );
+            if (parsedCandidate.hasEssentialFiscalFields ||
+                parsedCandidate.receiptSignature.isNotEmpty ||
+                parsedCandidate.cuInvoiceNumber.isNotEmpty) {
+              visionMap = candidate;
+              enginesUsed.add('Gemini Vision');
+              break;
+            }
+          } catch (err) {
+            lastError = err;
+            if (_isNetworkUnavailableError(err)) {
+              break;
             }
           }
-          final txt = await _textRecognizer.recognizeTextFromFile(path);
-          if (txt.trim().isNotEmpty) {
-            mlTexts.add(txt.trim());
-          }
-        } catch (err) {
-          lastError ??= err;
         }
-      }
-    }
-
-    final combinedMlText = mlTexts.join('\n\n');
-    if (combinedMlText.isNotEmpty) {
-      enginesUsed.add('Google ML Kit On-Device');
-    }
-
-    var parsed = parseRawTextToKraeTimsReceipt(
-      combinedMlText,
-      knownSellerPin: knownSellerPin,
-    );
-
-    if (parsed.receiptSignature.isEmpty || parsed.cuInvoiceNumber.isEmpty) {
-      final dataUrls = pages.map((p) => p.dataUrl).toList();
-      final apiKey = getApiKey(apiKeyOverride);
-      Map<String, dynamic>? visionMap;
-      try {
-        onProgress?.call('Running cloud verification read on KRA receipt...');
-        if (apiKey.isNotEmpty) {
-          visionMap = await _runGeminiKraeTimsVision(
-            dataUrls,
-            'gemini-2.5-flash',
-            apiKey,
-          );
-          enginesUsed.add('Gemini Vision');
-        } else {
-          final workerDoc = await _callAuthenticatedWorkerVision(
-            mode: 'document',
+      } else {
+        Map<String, dynamic>? workerRes;
+        try {
+          workerRes = await _callAuthenticatedWorkerVision(
+            mode: 'kra_etims',
             imgList: dataUrls,
           );
-          if (workerDoc != null) {
-            enginesUsed.add('Cloud Document Scanner');
-            final blobParts = <String>[
-              (workerDoc['title'] ?? '').toString(),
-              (workerDoc['referenceNumber'] ?? '').toString(),
-              (workerDoc['recipientName'] ?? '').toString(),
-              (workerDoc['recipientKraPin'] ?? '').toString(),
-              (workerDoc['subject'] ?? '').toString(),
-              if (workerDoc['blocks'] is List)
-                ...(workerDoc['blocks'] as List).map((b) {
-                  if (b is Map && b['tableRows'] is List) {
-                    return (b['tableRows'] as List)
-                        .map((r) => r is List ? r.join(' : ') : r.toString())
-                        .join('\n');
-                  }
-                  return b is Map ? (b['text'] ?? '').toString() : b.toString();
-                }),
-            ].where((s) => s.trim().isNotEmpty).join('\n');
-            final fallbackFromCloud = parseRawTextToKraeTimsReceipt(
-              blobParts,
-              knownSellerPin: knownSellerPin,
-            );
-            visionMap = {
-              'cuInvoiceNumber': fallbackFromCloud.cuInvoiceNumber,
-              'scuId': fallbackFromCloud.scuId,
-              'receiptSignature': fallbackFromCloud.receiptSignature,
-              'internalData': fallbackFromCloud.internalData,
-              'sdcDateTime': fallbackFromCloud.sdcDateTime,
-              'sellerPin': fallbackFromCloud.sellerPin,
-              'buyerPin': fallbackFromCloud.buyerPin.isNotEmpty
-                  ? fallbackFromCloud.buyerPin
-                  : (workerDoc['recipientKraPin'] ?? '').toString().trim(),
-              'buyerName': fallbackFromCloud.buyerName.isNotEmpty
-                  ? fallbackFromCloud.buyerName
-                  : (workerDoc['recipientName'] ?? '').toString().trim(),
-              'totalAmount': fallbackFromCloud.totalAmount,
-            };
+        } catch (err) {
+          lastError = err;
+          // Graceful fallback if worker hasn't deployed mode=kra_etims yet.
+          if (err.toString().contains('HTTP 400')) {
+            try {
+              final workerDoc = await _callAuthenticatedWorkerVision(
+                mode: 'document',
+                imgList: dataUrls,
+              );
+              if (workerDoc != null) {
+                workerRes = _mapDocumentVisionToKraMap(
+                  workerDoc,
+                  knownSellerPin: knownSellerPin,
+                );
+              }
+            } catch (docErr) {
+              lastError = docErr;
+            }
           }
         }
-      } catch (err) {
-        lastError ??= err;
+        if (workerRes != null) {
+          visionMap = workerRes;
+          enginesUsed.add('Gemini Vision');
+        }
+      }
+    } catch (err) {
+      lastError ??= err;
+    }
+
+    var parsed = visionMap != null
+        ? _kraResultFromVisionMap(
+            visionMap,
+            knownSellerPin: knownSellerPin,
+            enginesUsed: enginesUsed,
+          )
+        : const KraeTimsReceiptOcrResult();
+
+    // ── Engine 2 (Fallback Redundancy): Localized On-Device ML Kit ─────────
+    final needsFallback = !parsed.hasEssentialFiscalFields ||
+        parsed.internalData.isEmpty ||
+        parsed.sdcDateTime.isEmpty ||
+        parsed.sellerPin.isEmpty;
+
+    if (needsFallback) {
+      onProgress?.call(
+        parsed.hasEssentialFiscalFields
+            ? 'Checking additional SCU fields locally...'
+            : 'Gemini unavailable — running localized on-device OCR fallback...',
+      );
+
+      final mlTexts = <String>[];
+      for (final page in pages) {
+        final path = page.filePath;
+        if (path != null && path.isNotEmpty) {
+          try {
+            final rawTxt = await _recognizeTextForKraFallback(path);
+            if (rawTxt.trim().isNotEmpty) {
+              mlTexts.add(rawTxt.trim());
+            }
+          } catch (err) {
+            lastError ??= err;
+          }
+        }
+      }
+
+      var combinedMlText = mlTexts.join('\n\n');
+      var localParsed = parseRawTextToKraeTimsReceipt(
+        combinedMlText,
+        knownSellerPin: knownSellerPin,
+      );
+
+      // If localized raw pass still missed essential fields, run a 2x upscaled
+      // high-contrast grayscale pass on real files to sharpen small SCU fonts.
+      if (!localParsed.hasEssentialFiscalFields) {
+        final enhancedTexts = <String>[];
+        for (final page in pages) {
+          final path = page.filePath;
+          if (path == null || path.isEmpty) continue;
+          final enhancedPath = await _createContrastEnhancedTempImage(path);
+          if (enhancedPath == null) continue;
+          try {
+            final txt = await _recognizeTextForKraFallback(enhancedPath);
+            if (txt.trim().isNotEmpty) {
+              enhancedTexts.add(txt.trim());
+            }
+          } catch (_) {
+            // Ignore secondary pass errors.
+          } finally {
+            try {
+              await File(enhancedPath).delete();
+            } catch (_) {}
+          }
+        }
+        if (enhancedTexts.isNotEmpty) {
+          final enhancedCombined = enhancedTexts.join('\n\n');
+          final enhancedParsed = parseRawTextToKraeTimsReceipt(
+            enhancedCombined,
+            knownSellerPin: knownSellerPin,
+          );
+          if (_scoreKraOcrCompleteness(enhancedParsed) >
+              _scoreKraOcrCompleteness(localParsed)) {
+            localParsed = enhancedParsed;
+            combinedMlText = enhancedCombined;
+          }
+        }
+      }
+
+      if (combinedMlText.isNotEmpty) {
+        enginesUsed.add('Google ML Kit On-Device');
       }
 
       if (visionMap != null) {
+        // Keep Gemini Vision values as primary; only fill missing fields from ML Kit.
         parsed = _mergeKraeTimsOcr(
           primary: parsed,
-          cloudMap: visionMap,
+          cloudMap: {
+            'cuInvoiceNumber': localParsed.cuInvoiceNumber,
+            'scuId': localParsed.scuId,
+            'receiptSignature': localParsed.receiptSignature,
+            'internalData': localParsed.internalData,
+            'sdcDateTime': localParsed.sdcDateTime,
+            'sellerPin': localParsed.sellerPin,
+            'buyerPin': localParsed.buyerPin,
+            'buyerName': localParsed.buyerName,
+            'totalAmount': localParsed.totalAmount,
+          },
           enginesUsed: enginesUsed,
-          rawText: combinedMlText,
+          rawText: combinedMlText.isNotEmpty ? combinedMlText : parsed.rawText,
+        );
+      } else {
+        parsed = KraeTimsReceiptOcrResult(
+          cuInvoiceNumber: localParsed.cuInvoiceNumber,
+          scuId: localParsed.scuId,
+          receiptSignature: localParsed.receiptSignature,
+          internalData: localParsed.internalData,
+          sdcDateTime: localParsed.sdcDateTime,
+          sellerPin: localParsed.sellerPin,
+          buyerPin: localParsed.buyerPin,
+          buyerName: localParsed.buyerName,
+          totalAmount: localParsed.totalAmount,
+          rawText: localParsed.rawText,
+          enginesUsed: enginesUsed,
         );
       }
     }
@@ -2329,6 +2414,133 @@ Return ONLY valid JSON matching that schema.''';
     );
   }
 
+  Future<String> _recognizeTextForKraFallback(String path) async {
+    if (_textRecognizer is OcrSpatialRecognizerGateway) {
+      final spatial = _textRecognizer as OcrSpatialRecognizerGateway;
+      final boxes = await spatial.recognizeBoxesFromFile(path);
+      if (boxes.isNotEmpty) {
+        final rows = SpatialOcrParser.reconstructDeskewedRows(boxes);
+        final txt = SpatialOcrParser.rowsToPlainText(rows);
+        if (txt.trim().isNotEmpty) return txt.trim();
+      }
+    }
+    return (await _textRecognizer.recognizeTextFromFile(path)).trim();
+  }
+
+  static Future<String?> _createContrastEnhancedTempImage(String path) async {
+    try {
+      final file = File(path);
+      if (!await file.exists()) return null;
+      final bytes = await file.readAsBytes();
+      final decoded = img.decodeImage(bytes);
+      if (decoded == null) return null;
+
+      var processed = decoded;
+      if (processed.width < 1600) {
+        final targetW = (processed.width * 2).clamp(800, 2400);
+        processed = img.copyResize(
+          processed,
+          width: targetW,
+          interpolation: img.Interpolation.cubic,
+        );
+      }
+      processed = img.grayscale(processed);
+      processed = img.adjustColor(processed, contrast: 1.35);
+
+      final outBytes = Uint8List.fromList(img.encodePng(processed));
+      final outPath =
+          '${Directory.systemTemp.path}${Platform.pathSeparator}ttg_kra_ocr_${DateTime.now().microsecondsSinceEpoch}.png';
+      await File(outPath).writeAsBytes(outBytes, flush: true);
+      return outPath;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static int _scoreKraOcrCompleteness(KraeTimsReceiptOcrResult r) {
+    var score = 0;
+    if (r.receiptSignature.isNotEmpty) score += 4;
+    if (r.cuInvoiceNumber.isNotEmpty) score += 4;
+    if (r.internalData.isNotEmpty) score += 2;
+    if (r.sdcDateTime.isNotEmpty) score += 1;
+    if (r.sellerPin.isNotEmpty) score += 1;
+    if (r.buyerPin.isNotEmpty) score += 1;
+    return score;
+  }
+
+  static Map<String, dynamic> _mapDocumentVisionToKraMap(
+    Map<String, dynamic> workerDoc, {
+    String? knownSellerPin,
+  }) {
+    final blobParts = <String>[
+      (workerDoc['title'] ?? '').toString(),
+      (workerDoc['referenceNumber'] ?? '').toString(),
+      (workerDoc['recipientName'] ?? '').toString(),
+      (workerDoc['recipientKraPin'] ?? '').toString(),
+      (workerDoc['subject'] ?? '').toString(),
+      if (workerDoc['blocks'] is List)
+        ...(workerDoc['blocks'] as List).map((b) {
+          if (b is Map && b['tableRows'] is List) {
+            return (b['tableRows'] as List)
+                .map((r) => r is List ? r.join(' : ') : r.toString())
+                .join('\n');
+          }
+          return b is Map ? (b['text'] ?? '').toString() : b.toString();
+        }),
+    ].where((s) => s.trim().isNotEmpty).join('\n');
+
+    final fallbackFromCloud = parseRawTextToKraeTimsReceipt(
+      blobParts,
+      knownSellerPin: knownSellerPin,
+    );
+    return {
+      'cuInvoiceNumber': fallbackFromCloud.cuInvoiceNumber,
+      'scuId': fallbackFromCloud.scuId,
+      'receiptSignature': fallbackFromCloud.receiptSignature,
+      'internalData': fallbackFromCloud.internalData,
+      'sdcDateTime': fallbackFromCloud.sdcDateTime,
+      'sellerPin': fallbackFromCloud.sellerPin,
+      'buyerPin': fallbackFromCloud.buyerPin.isNotEmpty
+          ? fallbackFromCloud.buyerPin
+          : (workerDoc['recipientKraPin'] ?? '').toString().trim(),
+      'buyerName': fallbackFromCloud.buyerName.isNotEmpty
+          ? fallbackFromCloud.buyerName
+          : (workerDoc['recipientName'] ?? '').toString().trim(),
+      'totalAmount': fallbackFromCloud.totalAmount,
+    };
+  }
+
+  static KraeTimsReceiptOcrResult _kraResultFromVisionMap(
+    Map<String, dynamic> cloudMap, {
+    String? knownSellerPin,
+    required List<String> enginesUsed,
+  }) {
+    final merged = _mergeKraeTimsOcr(
+      primary: const KraeTimsReceiptOcrResult(),
+      cloudMap: cloudMap,
+      enginesUsed: enginesUsed,
+      rawText: jsonEncode(cloudMap),
+    );
+    if (merged.sellerPin.isEmpty &&
+        knownSellerPin != null &&
+        knownSellerPin.trim().isNotEmpty) {
+      return KraeTimsReceiptOcrResult(
+        cuInvoiceNumber: merged.cuInvoiceNumber,
+        scuId: merged.scuId,
+        receiptSignature: merged.receiptSignature,
+        internalData: merged.internalData,
+        sdcDateTime: merged.sdcDateTime,
+        sellerPin: Restaurant.normalizeKraPin(knownSellerPin),
+        buyerPin: merged.buyerPin,
+        buyerName: merged.buyerName,
+        totalAmount: merged.totalAmount,
+        rawText: merged.rawText,
+        enginesUsed: merged.enginesUsed,
+      );
+    }
+    return merged;
+  }
+
   Future<Map<String, dynamic>> _runGeminiKraeTimsVision(
     List<String> imgList,
     String modelName,
@@ -2348,7 +2560,7 @@ Return ONLY valid JSON:
   "buyerName": "client name if shown",
   "totalAmount": 0.0
 }
-Preserve exact characters and join any wrapped hyphenated lines (e.g. IUAO-376W-IOYS-\\nZ7CB -> IUAO-376W-IOYS-Z7CB).''';
+Preserve exact characters (carefully distinguish 1 vs I, 0 vs O, 5 vs S, 8 vs B, 2 vs Z) and join any wrapped hyphenated or slashed lines (e.g. IUAO-376W-IOYS-\\nZ7CB -> IUAO-376W-IOYS-Z7CB, KRACU0200140788/\\n570 -> KRACU0200140788/570).''';
     return _callGeminiVision(
       imgList,
       modelName,
