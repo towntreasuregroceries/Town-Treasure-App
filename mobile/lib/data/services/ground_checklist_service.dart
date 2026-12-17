@@ -143,6 +143,10 @@ class GroundChecklistService {
     bool? loadedByWorker,
     double? loadedQty,
     String? ownerNote,
+    bool? unifiedRetired,
+    bool? repacked,
+    double? shortageQty,
+    String? shortageNote,
   }) async {
     final token = await _requireAccessToken();
     final payload = <String, dynamic>{
@@ -155,6 +159,10 @@ class GroundChecklistService {
       'loaded_by_worker': ?loadedByWorker,
       'loaded_qty': ?loadedQty,
       'owner_note': ?ownerNote,
+      'unified_retired': ?unifiedRetired,
+      'repacked': ?repacked,
+      'shortage_qty': ?shortageQty,
+      'shortage_note': ?shortageNote,
     };
     final res = await _http
         .patch(
@@ -180,6 +188,7 @@ class GroundChecklistService {
     bool? loadedByWorker,
     double? loadedQty,
     String? ownerNote,
+    bool? unifiedRetired,
   }) async {
     final token = await _requireAccessToken();
     final payload = <String, dynamic>{
@@ -191,6 +200,7 @@ class GroundChecklistService {
       'loaded_by_worker': ?loadedByWorker,
       'loaded_qty': ?loadedQty,
       'owner_note': ?ownerNote,
+      'unified_retired': ?unifiedRetired,
     };
     final res = await _http
         .post(
@@ -411,5 +421,51 @@ class GroundChecklistService {
         )
         .timeout(const Duration(seconds: 25));
     _decode(res, 'Could not save unified note');
+  }
+
+  Future<void> workerMarkRepacked({
+    required String inviteToken,
+    required String itemId,
+    required String workerName,
+    required bool repacked,
+  }) async {
+    final res = await _http
+        .post(
+          _uri('/worker'),
+          headers: _headers(),
+          body: jsonEncode({
+            'action': 'mark_repacked',
+            'invite_token': inviteToken.trim(),
+            'item_id': itemId,
+            'worker_name': workerName.trim(),
+            'repacked': repacked,
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+    _decode(res, 'Could not update repack status');
+  }
+
+  Future<void> workerReportShortage({
+    required String inviteToken,
+    required String itemId,
+    required String workerName,
+    required double shortageQty,
+    required String shortageNote,
+  }) async {
+    final res = await _http
+        .post(
+          _uri('/worker'),
+          headers: _headers(),
+          body: jsonEncode({
+            'action': 'report_shortage',
+            'invite_token': inviteToken.trim(),
+            'item_id': itemId,
+            'worker_name': workerName.trim(),
+            'shortage_qty': shortageQty,
+            'shortage_note': shortageNote.trim(),
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+    _decode(res, 'Could not save shortage report');
   }
 }

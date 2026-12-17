@@ -26,6 +26,12 @@ class GroundChecklistItem {
     this.ownerNote = '',
     this.workerNote = '',
     this.workerNoteBy = '',
+    this.unifiedRetired = false,
+    this.repacked = false,
+    this.repackedBy = '',
+    this.repackedAt = '',
+    this.shortageQty = 0,
+    this.shortageNote = '',
     this.updatedAt = '',
   });
 
@@ -53,6 +59,12 @@ class GroundChecklistItem {
   final String ownerNote;
   final String workerNote;
   final String workerNoteBy;
+  final bool unifiedRetired;
+  final bool repacked;
+  final String repackedBy;
+  final String repackedAt;
+  final double shortageQty;
+  final String shortageNote;
   final String updatedAt;
 
   bool get hasDelegatedPurchase =>
@@ -114,6 +126,13 @@ class GroundChecklistItem {
       ownerNote: (json['owner_note'] ?? '').toString(),
       workerNote: (json['worker_note'] ?? '').toString(),
       workerNoteBy: (json['worker_note_by'] ?? '').toString(),
+      unifiedRetired:
+          json['unified_retired'] == true || json['unified_retired'] == 1,
+      repacked: json['repacked'] == true || json['repacked'] == 1,
+      repackedBy: (json['repacked_by'] ?? '').toString(),
+      repackedAt: (json['repacked_at'] ?? '').toString(),
+      shortageQty: AppHelpers.parseDouble(json['shortage_qty']),
+      shortageNote: (json['shortage_note'] ?? '').toString(),
       updatedAt: (json['updated_at'] ?? '').toString(),
     );
   }

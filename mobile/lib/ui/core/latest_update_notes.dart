@@ -14,18 +14,18 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u20';
+  static const String updateId = '1.2.19-u21';
 
-  static const String versionLabel = 'v1.2.19 · Update #20';
+  static const String versionLabel = 'v1.2.19 · Update #21';
   static const String releaseDate = '17 Dec 2026';
   static const String headline =
-      'Unified Product Checklists, Partial Loading, Notes & Pickup Spots';
+      'Owner Mark Loaded, Unified Retire, Repacking & Shortage Tracking';
 
   static const List<String> highlights = [
-    'UNIFIED PRODUCT CHECKLISTS: Combines identical items across multiple invoices into one procurement target with exact restaurant split (e.g. 100 kgs = Artcaffe 50 + Java 30 + Thrive 20).',
-    'PARTIAL QUANTITIES & % AT LOADING DOCK: Track how much is bought vs remaining, and how much is already at the loading dock.',
-    'PICKUP LOCATION & TWO-WAY NOTES: Vero can tag where she bought each product (e.g. Wakulima, Marikiti), and both Vero and workers can leave notes.',
-    'SEAMLESS PER-BUTTON SPINNERS: Only the tapped button animates—no full-screen loading flicker.',
+    'LOADED BY VERO + RETIRE UNIFIED: Vero can mark items loaded herself and retire completed unified products into order-by-order repacking.',
+    'REPACKING & SHORTAGE TRACKING: Track repacked status and record any item shortage (qty + reason) per restaurant invoice.',
+    'RESTAURANT CATALOG ON WORKER APP: Casual workers tap a specific restaurant to open only its checklist instead of one continuous list.',
+    'PICKUP LOCATION & TWO-WAY NOTES: Tag where items were bought and exchange notes seamlessly with per-button spinners.',
   ];
 
   static Future<bool> hasUnseenUpdate(LocalStorageService storage) async {

@@ -159,6 +159,12 @@ CREATE TABLE IF NOT EXISTS ground_checklist_items (
   owner_note TEXT NOT NULL DEFAULT '',
   worker_note TEXT NOT NULL DEFAULT '',
   worker_note_by TEXT NOT NULL DEFAULT '',
+  unified_retired INTEGER NOT NULL DEFAULT 0,
+  repacked INTEGER NOT NULL DEFAULT 0,
+  repacked_by TEXT NOT NULL DEFAULT '',
+  repacked_at TEXT NOT NULL DEFAULT '',
+  shortage_qty REAL NOT NULL DEFAULT 0,
+  shortage_note TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ground_checklist_items_list ON ground_checklist_items(checklist_id, sort_order ASC);

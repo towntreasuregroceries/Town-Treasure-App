@@ -1727,6 +1727,46 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
         return jsonResponse(404, { error: 'Checklist item not found or already completed by Vero.' }, request);
       }
 
+      if (body.action === 'mark_repacked') {
+        const repacked = body.repacked !== false;
+        await env.DB.prepare(
+          `UPDATE ground_checklist_items
+           SET repacked = ?, repacked_by = ?, repacked_at = ?, updated_at = ?
+           WHERE id = ? AND owner_user_id = ?`,
+        )
+          .bind(
+            repacked ? 1 : 0,
+            repacked ? workerName : '',
+            repacked ? nowIso : '',
+            nowIso,
+            itemId,
+            invite.owner_user_id,
+          )
+          .run();
+        await env.DB.prepare('UPDATE ground_checklists SET updated_at = ? WHERE id = ?')
+          .bind(nowIso, itemRow.checklist_id)
+          .run();
+        const updated = await loadChecklistItemById(env, itemId, invite.owner_user_id);
+        return jsonResponse(200, { ok: true, item: sanitizeChecklistItem(updated) }, request);
+      }
+
+      if (body.action === 'report_shortage') {
+        const sQty = Math.max(0, Number(body.shortage_qty) || 0);
+        const sNote = cleanText(body.shortage_note ?? '', 300);
+        await env.DB.prepare(
+          `UPDATE ground_checklist_items
+           SET shortage_qty = ?, shortage_note = ?, updated_at = ?
+           WHERE id = ? AND owner_user_id = ?`,
+        )
+          .bind(sQty, sNote, nowIso, itemId, invite.owner_user_id)
+          .run();
+        await env.DB.prepare('UPDATE ground_checklists SET updated_at = ? WHERE id = ?')
+          .bind(nowIso, itemRow.checklist_id)
+          .run();
+        const updated = await loadChecklistItemById(env, itemId, invite.owner_user_id);
+        return jsonResponse(200, { ok: true, item: sanitizeChecklistItem(updated) }, request);
+      }
+
       if (body.action === 'update_note') {
         const note = cleanText(body.worker_note ?? '', 400);
         await env.DB.prepare(
@@ -2226,6 +2266,16 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
       }
     }
 
+    if (typeof body.unified_retired === 'boolean') {
+      for (const r of rows) {
+        await env.DB.prepare(
+          'UPDATE ground_checklist_items SET unified_retired = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?',
+        )
+          .bind(body.unified_retired ? 1 : 0, nowIso, r.id, userId)
+          .run();
+      }
+    }
+
     const touchedChecklists = [...new Set(rows.map(r => r.checklist_id))];
     for (const cid of touchedChecklists) {
       await env.DB.prepare('UPDATE ground_checklists SET updated_at = ? WHERE id = ?')
@@ -2302,8 +2352,9 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
            bought_by_owner, bought_qty, bought_location, bought_at, delegated_to_worker, delegated_budget,
            delegated_amount_spent, delegated_qty_bought, delegated_bought_by, delegated_bought_at,
            applied_to_invoice_cost, loaded_by_worker, loaded_qty, loaded_by_name, loaded_at,
-           owner_note, worker_note, worker_note_by, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           owner_note, worker_note, worker_note_by, unified_retired,
+           repacked, repacked_by, repacked_at, shortage_qty, shortage_note, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
           itemId,
@@ -2331,6 +2382,12 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
           prev ? String(prev.owner_note || '') : '',
           prev ? String(prev.worker_note || '') : '',
           prev ? String(prev.worker_note_by || '') : '',
+          prev ? Number(prev.unified_retired || 0) : 0,
+          prev ? Number(prev.repacked || 0) : 0,
+          prev ? String(prev.repacked_by || '') : '',
+          prev ? String(prev.repacked_at || '') : '',
+          prev ? Number(prev.shortage_qty || 0) : 0,
+          prev ? String(prev.shortage_note || '') : '',
           nowIso,
         )
         .run();
@@ -2442,6 +2499,26 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
         sets.push('owner_note = ?');
         vals.push(cleanText(body.owner_note ?? '', 400));
       }
+      if (typeof body.unified_retired === 'boolean') {
+        sets.push('unified_retired = ?');
+        vals.push(body.unified_retired ? 1 : 0);
+      }
+      if (typeof body.repacked === 'boolean') {
+        sets.push('repacked = ?', 'repacked_by = ?', 'repacked_at = ?');
+        vals.push(
+          body.repacked ? 1 : 0,
+          body.repacked ? 'Vero (Owner)' : '',
+          body.repacked ? nowIso : '',
+        );
+      }
+      if (body.shortage_qty !== undefined) {
+        sets.push('shortage_qty = ?');
+        vals.push(Math.max(0, Number(body.shortage_qty) || 0));
+      }
+      if (body.shortage_note !== undefined) {
+        sets.push('shortage_note = ?');
+        vals.push(cleanText(body.shortage_note ?? '', 300));
+      }
 
       vals.push(itemId, userId);
       await env.DB.prepare(
@@ -2529,6 +2606,12 @@ function rowToChecklistItemDto(r) {
     owner_note: r.owner_note || '',
     worker_note: r.worker_note || '',
     worker_note_by: r.worker_note_by || '',
+    unified_retired: Number(r.unified_retired) === 1,
+    repacked: Number(r.repacked) === 1,
+    repacked_by: r.repacked_by || '',
+    repacked_at: r.repacked_at || '',
+    shortage_qty: Number(r.shortage_qty ?? 0),
+    shortage_note: r.shortage_note || '',
     updated_at: r.updated_at || '',
   };
 }
@@ -2537,6 +2620,7 @@ function buildUnifiedProducts(checklists) {
   const groups = new Map();
   for (const c of checklists) {
     for (const it of c.items || []) {
+      if (it.unified_retired) continue;
       const normName = String(it.item_name || '').trim().toLowerCase();
       const normUnit = String(it.unit || 'kgs').trim().toLowerCase();
       const key = `${normName}::${normUnit}`;

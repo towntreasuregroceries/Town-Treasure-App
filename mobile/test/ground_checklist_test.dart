@@ -262,5 +262,25 @@ void main() {
         '100 kgs = Artcaffe (50 kgs · TTG-101) + Java (30 kgs · TTG-102) + Thrive (20 kgs · TTG-103)',
       );
     });
+
+    test('GroundChecklistItem parses repacked, unifiedRetired, and shortage fields', () {
+      final item = GroundChecklistItem.fromJson({
+        'id': 'i1',
+        'checklist_id': 'c1',
+        'item_name': 'Potatoes',
+        'qty': 50,
+        'unit': 'kgs',
+        'unified_retired': true,
+        'repacked': 1,
+        'repacked_by': 'Brian',
+        'shortage_qty': 2.5,
+        'shortage_note': 'Supplier short 2.5 kgs',
+      });
+      expect(item.unifiedRetired, isTrue);
+      expect(item.repacked, isTrue);
+      expect(item.repackedBy, 'Brian');
+      expect(item.shortageQty, 2.5);
+      expect(item.shortageNote, 'Supplier short 2.5 kgs');
+    });
   });
 }

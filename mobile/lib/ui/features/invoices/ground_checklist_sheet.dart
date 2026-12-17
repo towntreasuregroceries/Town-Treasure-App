@@ -227,6 +227,66 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
     );
   }
 
+  Future<void> _editShortage(GroundChecklistItem item) async {
+    final qtyCtrl = TextEditingController(
+      text: item.shortageQty > 0 ? _fmtQty(item.shortageQty) : '',
+    );
+    final noteCtrl = TextEditingController(text: item.shortageNote);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Shortage · ${item.itemName}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: qtyCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Shortage Qty (${item.unit}, 0 to clear)',
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: noteCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Reason / Note',
+                hintText: 'e.g. Supplier short 2 kgs',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Save Shortage'),
+          ),
+        ],
+      ),
+    );
+    final sq = double.tryParse(qtyCtrl.text.trim()) ?? 0;
+    final sn = noteCtrl.text.trim();
+    qtyCtrl.dispose();
+    noteCtrl.dispose();
+    if (ok != true) return;
+    await _runItemAction(
+      'short:${item.id}',
+      () => widget.service.updateOwnerItemState(
+        checklistId: item.checklistId,
+        itemId: item.id,
+        shortageQty: sq,
+        shortageNote: sn,
+      ),
+    );
+  }
+
   Future<void> _editOwnerNote(GroundChecklistItem item) async {
     final ctrl = TextEditingController(text: item.ownerNote);
     final note = await showDialog<String>(
@@ -602,8 +662,76 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
                                         ),
                                         onPressed: () => _editOwnerNote(item),
                                       ),
+                                      FilterChip(
+                                        avatar: _pendingKeys.contains('load:${item.id}')
+                                            ? _inlineBtnIcon(true, const SizedBox())
+                                            : null,
+                                        label: const Text('Loaded by Vero'),
+                                        selected: item.loadedByWorker,
+                                        onSelected: _pendingKeys.contains('load:${item.id}')
+                                            ? null
+                                            : (v) => _runItemAction(
+                                                  'load:${item.id}',
+                                                  () => widget.service.updateOwnerItemState(
+                                                    checklistId: item.checklistId,
+                                                    itemId: item.id,
+                                                    loadedByWorker: v,
+                                                  ),
+                                                ),
+                                      ),
+                                      FilterChip(
+                                        avatar: _pendingKeys.contains('repack:${item.id}')
+                                            ? _inlineBtnIcon(true, const SizedBox())
+                                            : null,
+                                        label: Text(
+                                          item.repacked
+                                              ? 'Repacked (${item.repackedBy.isNotEmpty ? item.repackedBy : 'Done'})'
+                                              : 'Repacked',
+                                        ),
+                                        selected: item.repacked,
+                                        onSelected: _pendingKeys.contains('repack:${item.id}')
+                                            ? null
+                                            : (v) => _runItemAction(
+                                                  'repack:${item.id}',
+                                                  () => widget.service.updateOwnerItemState(
+                                                    checklistId: item.checklistId,
+                                                    itemId: item.id,
+                                                    repacked: v,
+                                                  ),
+                                                ),
+                                      ),
+                                      ActionChip(
+                                        avatar: _inlineBtnIcon(
+                                          _pendingKeys.contains('short:${item.id}'),
+                                          Icon(
+                                            Icons.warning_amber_rounded,
+                                            size: 15,
+                                            color: item.shortageQty > 0
+                                                ? AppTheme.danger
+                                                : null,
+                                          ),
+                                        ),
+                                        label: Text(
+                                          item.shortageQty > 0
+                                              ? 'Short ${_fmtQty(item.shortageQty)} ${item.unit}'
+                                              : 'Shortage',
+                                        ),
+                                        onPressed: () => _editShortage(item),
+                                      ),
                                     ],
                                   ),
+                                  if (item.shortageQty > 0)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 6),
+                                      child: Text(
+                                        'SHORTAGE: ${_fmtQty(item.shortageQty)} ${item.unit}${item.shortageNote.isNotEmpty ? ' — ${item.shortageNote}' : ''}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.danger,
+                                        ),
+                                      ),
+                                    ),
                                   if (item.ownerNote.isNotEmpty)
                                     Padding(
                                       padding: const EdgeInsets.only(top: 6),
@@ -1220,6 +1348,42 @@ class _GroundChecklistMonitorSheetState
                             : 'Pickup Spot',
                       ),
                       onPressed: () => _editUnifiedLocation(p),
+                    ),
+                    FilterChip(
+                      avatar: _pendingKeys.contains('uload:${p.key}')
+                          ? _inlineBtnIcon(true, const SizedBox())
+                          : null,
+                      label: const Text('Loaded by Vero'),
+                      selected: p.loadedPercent == 100,
+                      onSelected: _pendingKeys.contains('uload:${p.key}')
+                          ? null
+                          : (v) => _runUnifiedAction(
+                                'uload:${p.key}',
+                                () => widget.service.updateOwnerUnifiedProduct(
+                                  itemIds: p.itemIds,
+                                  loadedByWorker: v,
+                                ),
+                              ),
+                    ),
+                    ActionChip(
+                      avatar: _inlineBtnIcon(
+                        _pendingKeys.contains('uretire:${p.key}'),
+                        const Icon(Icons.archive_outlined, size: 15),
+                      ),
+                      label: Text(
+                        p.loadedPercent == 100
+                            ? 'Retire (At Dock ✓)'
+                            : 'Retire to Orders',
+                      ),
+                      onPressed: _pendingKeys.contains('uretire:${p.key}')
+                          ? null
+                          : () => _runUnifiedAction(
+                                'uretire:${p.key}',
+                                () => widget.service.updateOwnerUnifiedProduct(
+                                  itemIds: p.itemIds,
+                                  unifiedRetired: true,
+                                ),
+                              ),
                     ),
                     ActionChip(
                       avatar: _inlineBtnIcon(
