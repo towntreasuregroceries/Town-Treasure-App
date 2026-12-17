@@ -551,8 +551,33 @@ Receipt Signature IUAO-376W-1OYS-Z7CB
       );
     });
 
-    test('LatestUpdateNotes reflects Update #17 without internal vendor strings', () {
-      expect(LatestUpdateNotes.updateId, '1.2.19-u17');
+    test('verifyEtimsQrUrl auto-corrects 7/T look-alike STFE to S7FE', () async {
+      final client = MockClient((req) async {
+        if (req.url.queryParameters['Data'] == 'P052406510R00S7FESBE7RLKTOCOC') {
+          return http.Response(
+            '<html><body>eTiMS Town Treasure Limited Invoice Number : KRACU0200140788/569 SCU INFORMATION</body></html>',
+            200,
+          );
+        }
+        return http.Response(
+          '<html><body>The invoice could not be verified at this time.</body></html>',
+          200,
+        );
+      });
+
+      final oscu = KraOscuService(
+        supabase: FakeSupabaseGateway(),
+        httpClient: client,
+      );
+      final res = await oscu.verifyEtimsQrUrl(
+        'https://etims.kra.go.ke/common/link/etims/receipt/indexEtimsReceiptData?Data=P052406510R00STFESBE7RLKTOCOC',
+      );
+      expect(res.verified, isFalse);
+      expect(res.suggestedFixedSignature, 'S7FE-SBE7-RLKT-OCOC');
+    });
+
+    test('LatestUpdateNotes reflects Update #18 without internal vendor strings', () {
+      expect(LatestUpdateNotes.updateId, '1.2.19-u18');
       expect(LatestUpdateNotes.highlights.length, 4);
       final combined = [
         LatestUpdateNotes.versionLabel,

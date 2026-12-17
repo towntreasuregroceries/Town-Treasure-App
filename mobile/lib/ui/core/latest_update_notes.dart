@@ -14,18 +14,18 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u17';
+  static const String updateId = '1.2.19-u18';
 
-  static const String versionLabel = 'v1.2.19 · Update #17';
+  static const String versionLabel = 'v1.2.19 · Update #18';
   static const String releaseDate = '17 Dec 2026';
   static const String headline =
-      'Cloud Vision Primary KRA Portal OCR + Enhanced Offline Redundancy';
+      'Cloud Vision Primary KRA OCR + Resilient Live KRA Verification + Ground Checklists';
 
   static const List<String> highlights = [
+    'RESILIENT KRA VERIFICATION + 7/T AUTO-FIX: Fixed live KRA verification timeouts by probing in safe batches with browser headers, and added 7/T and 6/G look-alike auto-correction (e.g. STFE -> S7FE).',
     'CLOUD VISION PRIMARY + LOCAL FALLBACK: KRA eTIMS portal screenshots and PDFs now use high-accuracy Cloud Vision first, with contrast-enhanced on-device OCR as automatic offline redundancy.',
-    'MULTI-CHAR LOOK-ALIKE AUTO-FIX: Live KRA verification now detects and corrects up to 2 look-alike OCR typos (1/I, 0/O, 5/S, 8/B, 2/Z) in Receipt Signatures automatically.',
-    'SCAN KRA PORTAL SCREENSHOT OR PDF: Import your eTIMS receipt screenshot or downloaded KRA PDF directly inside the eTIMS form—no copy-paste needed—to auto-fill CU Number, Receipt Signature, Internal Data, and SCU Date.',
-    'VERIFY ON KRA BEFORE SENDING: Tap "Verify on KRA" inside the eTIMS sheet to confirm the QR link resolves live before exporting your Tax Invoice PDF.',
+    'ON-GROUND PROCUREMENT CHECKLIST: Track Bought by Vero, Delegated Casual Purchases (KSh), and At Loading Area directly from each invoice.',
+    'SCAN KRA PORTAL SCREENSHOT OR PDF: Import your eTIMS receipt screenshot or downloaded KRA PDF directly inside the eTIMS form—no copy-paste needed.',
   ];
 
   static Future<bool> hasUnseenUpdate(LocalStorageService storage) async {

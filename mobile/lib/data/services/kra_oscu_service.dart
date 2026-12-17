@@ -338,139 +338,166 @@ class KraOscuService {
       );
     }
 
-    Future<({bool valid, String snippet, String errorMsg})> probe(Uri u) async {
-      final res = await _http.get(u).timeout(const Duration(seconds: 12));
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        return (
-          valid: false,
-          snippet: '',
-          errorMsg: 'KRA server returned HTTP ${res.statusCode}.',
-        );
-      }
-      final cleanText = res.body
-          .replaceAll(RegExp(r'<script[\s\S]*?</script>', caseSensitive: false), ' ')
-          .replaceAll(RegExp(r'<style[\s\S]*?</style>', caseSensitive: false), ' ')
-          .replaceAll(RegExp(r'<[^>]+>'), ' ')
-          .replaceAll('&nbsp;', ' ')
-          .replaceAll(RegExp(r'\s+'), ' ')
-          .trim();
-      final lower = cleanText.toLowerCase();
-      if (lower.contains('could not be verified at this time') ||
-          lower.contains('contact the supplier to confirm')) {
+    Future<({bool valid, String snippet, String errorMsg, bool networkError})> probe(
+      Uri u,
+    ) async {
+      try {
+        final res = await _http.get(
+          u,
+          headers: const {
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'User-Agent':
+                'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+          },
+        ).timeout(const Duration(seconds: 20));
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          return (
+            valid: false,
+            snippet: '',
+            errorMsg: 'KRA server returned HTTP ${res.statusCode}.',
+            networkError: false,
+          );
+        }
+        final cleanText = res.body
+            .replaceAll(RegExp(r'<script[\s\S]*?</script>', caseSensitive: false), ' ')
+            .replaceAll(RegExp(r'<style[\s\S]*?</style>', caseSensitive: false), ' ')
+            .replaceAll(RegExp(r'<[^>]+>'), ' ')
+            .replaceAll('&nbsp;', ' ')
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim();
+        final lower = cleanText.toLowerCase();
+        if (lower.contains('could not be verified at this time') ||
+            lower.contains('contact the supplier to confirm')) {
+          return (
+            valid: false,
+            snippet: cleanText,
+            errorMsg:
+                'KRA could not verify that link. Make sure the link uses indexEtimsReceiptData, https://etims.kra.go.ke (live), and a signature without hyphens.',
+            networkError: false,
+          );
+        }
+        if (lower.contains('scu information') ||
+            lower.contains('invoice number') ||
+            lower.contains('receipt signature') ||
+            lower.contains('kracu')) {
+          return (
+            valid: true,
+            snippet: cleanText.length > 260
+                ? '${cleanText.substring(0, 260)}...'
+                : cleanText,
+            errorMsg: '',
+            networkError: false,
+          );
+        }
         return (
           valid: false,
           snippet: cleanText,
-          errorMsg:
-              'KRA could not verify that link. Make sure the link uses indexEtimsReceiptData, https://etims.kra.go.ke (live), and a signature without hyphens.',
+          errorMsg: 'Unexpected response from KRA verification portal.',
+          networkError: false,
         );
-      }
-      if (lower.contains('scu information') ||
-          lower.contains('invoice number') ||
-          lower.contains('receipt signature') ||
-          lower.contains('kracu')) {
+      } catch (_) {
         return (
-          valid: true,
-          snippet: cleanText.length > 260
-              ? '${cleanText.substring(0, 260)}...'
-              : cleanText,
-          errorMsg: '',
+          valid: false,
+          snippet: '',
+          errorMsg:
+              'Could not reach etims.kra.go.ke right now. Check internet connection and try again.',
+          networkError: true,
         );
       }
-      return (
-        valid: false,
-        snippet: cleanText,
-        errorMsg: 'Unexpected response from KRA verification portal.',
-      );
     }
 
-    try {
-      final first = await probe(uri);
-      if (first.valid) {
-        return EtimsQrVerifyResult(
-          verified: true,
-          checkedUrl: cleanUrl,
-          message: 'Verified live on KRA eTIMS portal!',
-          receiptSnippet: first.snippet,
-        );
-      }
-
-      // Build normalized Live Portal candidate (`indexEtimsReceiptData` + no hyphens)
-      // plus common OCR-confusable swaps (`1<->I`, `0<->O`, `5<->S`, `8<->B`).
-      final dataParam = uri.queryParameters['Data'] ?? '';
-      if (dataParam.isNotEmpty) {
-        final normalizedData = dataParam.replaceAll(RegExp(r'[\s\-]+'), '');
-        final baseHost = uri.host == 'etims-sbx.kra.go.ke'
-            ? 'etims.kra.go.ke'
-            : uri.host;
-
-        Uri buildPortalUri(String data) => Uri(
-              scheme: 'https',
-              host: baseHost,
-              path: '/common/link/etims/receipt/indexEtimsReceiptData',
-              queryParameters: {'Data': data},
-            );
-
-        final candidate = buildPortalUri(normalizedData);
-        if (candidate.toString() != cleanUrl) {
-          final fallback = await probe(candidate);
-          if (fallback.valid) {
-            return EtimsQrVerifyResult(
-              verified: false,
-              checkedUrl: cleanUrl,
-              suggestedFixedUrl: candidate.toString(),
-              message:
-                  'Found working Live KRA Portal link! Tap Fix & Apply to update the QR URL.',
-              receiptSnippet: fallback.snippet,
-            );
-          }
-        }
-
-        // If Data starts with 11-char PIN + 2-char branch (13 chars) + 16-char sig
-        if (normalizedData.length == 29) {
-          final prefix = normalizedData.substring(0, 13);
-          final sig = normalizedData.substring(13).toUpperCase();
-          final variants = _buildConfusableSignatureVariants(sig, maxCount: 24);
-          if (variants.isNotEmpty) {
-            final results = await Future.wait(
-              variants.map((vSig) async {
-                final u = buildPortalUri('$prefix$vSig');
-                final r = await probe(u);
-                return (sig: vSig, url: u.toString(), res: r);
-              }),
-            );
-            for (final hit in results) {
-              if (hit.res.valid) {
-                final formattedSig =
-                    KraTaxCalculator.formatReceiptSignatureForDisplay(hit.sig);
-                return EtimsQrVerifyResult(
-                  verified: false,
-                  checkedUrl: cleanUrl,
-                  suggestedFixedUrl: hit.url,
-                  suggestedFixedSignature: formattedSig,
-                  message:
-                      'Found verified KRA match ($formattedSig)! Tap Fix & Apply to update.',
-                  receiptSnippet: hit.res.snippet,
-                );
-              }
-            }
-          }
-        }
-      }
-
+    final first = await probe(uri);
+    if (first.valid) {
+      return EtimsQrVerifyResult(
+        verified: true,
+        checkedUrl: cleanUrl,
+        message: 'Verified live on KRA eTIMS portal!',
+        receiptSnippet: first.snippet,
+      );
+    }
+    if (first.networkError) {
       return EtimsQrVerifyResult(
         verified: false,
         checkedUrl: cleanUrl,
         message: first.errorMsg,
-        receiptSnippet: first.snippet,
-      );
-    } catch (_) {
-      return EtimsQrVerifyResult(
-        verified: false,
-        checkedUrl: cleanUrl,
-        message:
-            'Could not reach etims.kra.go.ke right now. Check internet connection and try again.',
       );
     }
+
+    // Build normalized Live Portal candidate (`indexEtimsReceiptData` + no hyphens)
+    // plus common OCR-confusable swaps (`1<->I`, `0<->O`, `7<->T`, `5<->S`, `8<->B`, `2<->Z`, `6<->G`).
+    final dataParam = uri.queryParameters['Data'] ?? '';
+    if (dataParam.isNotEmpty) {
+      final normalizedData = dataParam.replaceAll(RegExp(r'[\s\-]+'), '');
+      final baseHost = uri.host == 'etims-sbx.kra.go.ke'
+          ? 'etims.kra.go.ke'
+          : uri.host;
+
+      Uri buildPortalUri(String data) => Uri(
+            scheme: 'https',
+            host: baseHost,
+            path: '/common/link/etims/receipt/indexEtimsReceiptData',
+            queryParameters: {'Data': data},
+          );
+
+      final candidate = buildPortalUri(normalizedData);
+      if (candidate.toString() != cleanUrl) {
+        final fallback = await probe(candidate);
+        if (fallback.valid) {
+          return EtimsQrVerifyResult(
+            verified: false,
+            checkedUrl: cleanUrl,
+            suggestedFixedUrl: candidate.toString(),
+            message:
+                'Found working Live KRA Portal link! Tap Fix & Apply to update the QR URL.',
+            receiptSnippet: fallback.snippet,
+          );
+        }
+      }
+
+      // If Data starts with 11-char PIN + 2-char branch (13 chars) + 16-char sig
+      if (normalizedData.length == 29) {
+        final prefix = normalizedData.substring(0, 13);
+        final sig = normalizedData.substring(13).toUpperCase();
+        final variants = _buildConfusableSignatureVariants(sig, maxCount: 24);
+        // Probe in small batches of 4 so KRA WAF never drops parallel bursts,
+        // and stop immediately on the first verified match.
+        for (var start = 0; start < variants.length; start += 4) {
+          final chunk = variants.sublist(
+            start,
+            (start + 4) > variants.length ? variants.length : start + 4,
+          );
+          final results = await Future.wait(
+            chunk.map((vSig) async {
+              final u = buildPortalUri('$prefix$vSig');
+              final r = await probe(u);
+              return (sig: vSig, url: u.toString(), res: r);
+            }),
+          );
+          for (final hit in results) {
+            if (hit.res.valid) {
+              final formattedSig =
+                  KraTaxCalculator.formatReceiptSignatureForDisplay(hit.sig);
+              return EtimsQrVerifyResult(
+                verified: false,
+                checkedUrl: cleanUrl,
+                suggestedFixedUrl: hit.url,
+                suggestedFixedSignature: formattedSig,
+                message:
+                    'Found verified KRA match ($formattedSig)! Tap Fix & Apply to update.',
+                receiptSnippet: hit.res.snippet,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    return EtimsQrVerifyResult(
+      verified: false,
+      checkedUrl: cleanUrl,
+      message: first.errorMsg,
+      receiptSnippet: first.snippet,
+    );
   }
 
   static List<String> _buildConfusableSignatureVariants(
@@ -482,24 +509,28 @@ class KraOscuService {
       'I': '1',
       '0': 'O',
       'O': '0',
+      '7': 'T',
+      'T': '7',
       '5': 'S',
       'S': '5',
       '8': 'B',
       'B': '8',
       '2': 'Z',
       'Z': '2',
+      '6': 'G',
+      'G': '6',
     };
     final out = <String>[];
     final seen = <String>{sig};
     final singleEditIndices = <int>[];
 
-    // Priority 1: single-character swaps, prioritizing digit->letter (`1->I`, `0->O`)
-    // then letter->digit (`I->1`, `O->0`), then `5/8/2` and `S/B/Z`.
+    // Priority 1: single-character swaps, prioritizing common font confusions
+    // (`1/0/7/T/I/O`), then `5/8/2/6/S/B/Z/G`.
     for (final priorityGroup in const [
-      {'1', '0'},
+      {'1', '0', '7', 'T'},
       {'I', 'O'},
-      {'5', '8', '2'},
-      {'S', 'B', 'Z'},
+      {'5', '8', '2', '6'},
+      {'S', 'B', 'Z', 'G'},
     ]) {
       for (var i = 0; i < sig.length; i++) {
         final ch = sig[i];
