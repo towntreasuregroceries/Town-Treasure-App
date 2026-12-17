@@ -576,8 +576,17 @@ Receipt Signature IUAO-376W-1OYS-Z7CB
       expect(res.suggestedFixedSignature, 'S7FE-SBE7-RLKT-OCOC');
     });
 
-    test('LatestUpdateNotes reflects Update #18 without internal vendor strings', () {
-      expect(LatestUpdateNotes.updateId, '1.2.19-u18');
+    test('parseKraeTimsQrUrlPayload extracts exact PIN and Receipt Signature from QR URL', () {
+      final parsed = OcrConsensusService.parseKraeTimsQrUrlPayload(
+        'https://etims.kra.go.ke/common/link/etims/receipt/indexEtimsReceiptData?Data=P052406510R00S7FESBE7RLKTOCOC',
+      );
+      expect(parsed, isNotNull);
+      expect(parsed!.sellerPin, 'P052406510R');
+      expect(parsed.receiptSignature, 'S7FE-SBE7-RLKT-OCOC');
+    });
+
+    test('LatestUpdateNotes reflects Update #19 without internal vendor strings', () {
+      expect(LatestUpdateNotes.updateId, '1.2.19-u19');
       expect(LatestUpdateNotes.highlights.length, 4);
       final combined = [
         LatestUpdateNotes.versionLabel,

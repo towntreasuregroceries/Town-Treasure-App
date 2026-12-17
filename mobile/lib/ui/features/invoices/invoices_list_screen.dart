@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_print_helper.dart';
 import '../../core/widgets/lazy_paged_list.dart';
 import '../../core/widgets/print_options_sheet.dart';
+import 'ground_checklist_sheet.dart';
 import 'invoice_detail_screen.dart';
 import 'invoice_editor_screen.dart';
 import 'invoice_formatters.dart';
@@ -380,6 +381,17 @@ class _InvoicesListScreenState extends State<InvoicesListScreen> {
                   : 'Invoices',
             ),
             actions: [
+              if (!_selectionMode)
+                IconButton(
+                  key: const Key('btn_ground_checklists_monitor'),
+                  tooltip: 'Ground Checklists & Worker Invite',
+                  onPressed: () => GroundChecklistMonitorSheet.show(
+                    context,
+                    vault: context.read<VaultRepository>(),
+                    viewModel: _vm,
+                  ),
+                  icon: const Icon(Icons.local_shipping_outlined),
+                ),
               if (!_selectionMode)
                 IconButton(
                   key: const Key('btn_select_multiple_invoices'),

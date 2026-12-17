@@ -14,17 +14,17 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u18';
+  static const String updateId = '1.2.19-u19';
 
-  static const String versionLabel = 'v1.2.19 · Update #18';
+  static const String versionLabel = 'v1.2.19 · Update #19';
   static const String releaseDate = '17 Dec 2026';
   static const String headline =
-      'Cloud Vision Primary KRA OCR + Resilient Live KRA Verification + Ground Checklists';
+      'Direct KRA QR Decoding + Ground Checklist Monitor';
 
   static const List<String> highlights = [
-    'RESILIENT KRA VERIFICATION + 7/T AUTO-FIX: Fixed live KRA verification timeouts by probing in safe batches with browser headers, and added 7/T and 6/G look-alike auto-correction (e.g. STFE -> S7FE).',
-    'CLOUD VISION PRIMARY + LOCAL FALLBACK: KRA eTIMS portal screenshots and PDFs now use high-accuracy Cloud Vision first, with contrast-enhanced on-device OCR as automatic offline redundancy.',
-    'ON-GROUND PROCUREMENT CHECKLIST: Track Bought by Vero, Delegated Casual Purchases (KSh), and At Loading Area directly from each invoice.',
+    'DIRECT KRA QR DECODING: Reads the embedded QR code directly from KRA eTIMS PDFs and screenshots to extract the exact Receipt Signature with zero OCR character guessing.',
+    'GROUND CHECKLISTS MONITOR: Tap the truck icon on the Invoices screen to monitor all active casual worker checklists, progress, and generate Worker Tokens in 1 tap.',
+    'FIXED INVOICE CHECKLIST BUTTON: Opening a Ground Checklist directly from any invoice now loads immediately.',
     'SCAN KRA PORTAL SCREENSHOT OR PDF: Import your eTIMS receipt screenshot or downloaded KRA PDF directly inside the eTIMS form—no copy-paste needed.',
   ];
 

@@ -8,6 +8,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
+import 'package:zxing2/qrcode.dart';
 
 import '../../domain/models/models.dart';
 import 'cloudflare_backend_service.dart';
@@ -2199,7 +2200,17 @@ Return ONLY valid JSON matching that schema.''';
     final apiKey = getApiKey(apiKeyOverride);
     Object? lastError;
 
-    // ── Engine 1 (Primary): Gemini Vision ───────────────────────────────────
+    // ── Engine 0 (Exact Mathematical Truth): Embedded KRA QR Code ───────────
+    // Every KRA eTIMS PDF & portal receipt embeds a QR code with Reed-Solomon
+    // error correction containing the exact 11-char PIN + 2-char branch +
+    // 16-char Receipt Signature (zero OCR character ambiguity).
+    onProgress?.call('Scanning for KRA eTIMS QR code...');
+    final qrExtracted = await tryExtractKraeTimsFromQrInPages(pages);
+    if (qrExtracted != null) {
+      enginesUsed.add('KRA QR Decoder');
+    }
+
+    // ── Engine 1 (Primary Text): Gemini Vision ──────────────────────────────
     Map<String, dynamic>? visionMap;
     try {
       onProgress?.call('Reading KRA eTIMS receipt with Gemini Vision...');
@@ -2399,18 +2410,117 @@ Return ONLY valid JSON matching that schema.''';
       );
     }
 
+    // If an embedded KRA QR code was decoded directly, its PIN and Receipt
+    // Signature are mathematically exact and always override OCR guesses.
+    final finalSig = (qrExtracted?.receiptSignature.isNotEmpty ?? false)
+        ? qrExtracted!.receiptSignature
+        : parsed.receiptSignature;
+    final finalSellerPin = (qrExtracted?.sellerPin.isNotEmpty ?? false)
+        ? qrExtracted!.sellerPin
+        : parsed.sellerPin;
+
     return KraeTimsReceiptOcrResult(
       cuInvoiceNumber: parsed.cuInvoiceNumber,
       scuId: parsed.scuId,
-      receiptSignature: parsed.receiptSignature,
+      receiptSignature: finalSig,
       internalData: parsed.internalData,
       sdcDateTime: parsed.sdcDateTime,
-      sellerPin: parsed.sellerPin,
+      sellerPin: finalSellerPin,
       buyerPin: parsed.buyerPin,
       buyerName: parsed.buyerName,
       totalAmount: parsed.totalAmount,
       rawText: parsed.rawText,
       enginesUsed: enginesUsed,
+    );
+  }
+
+  /// Decodes any KRA eTIMS QR code embedded in [pages] (full page or bottom
+  /// half where `SCU INFORMATION` lives) and extracts exact `sellerPin` and
+  /// `receiptSignature` with zero OCR ambiguity.
+  static Future<({String sellerPin, String receiptSignature, String qrUrl})?>
+      tryExtractKraeTimsFromQrInPages(List<OcrImagePage> pages) async {
+    for (final page in pages) {
+      Uint8List? rawBytes = page.bytes;
+      if ((rawBytes == null || rawBytes.isEmpty) &&
+          page.filePath != null &&
+          page.filePath!.isNotEmpty) {
+        try {
+          final f = File(page.filePath!);
+          if (await f.exists()) rawBytes = await f.readAsBytes();
+        } catch (_) {}
+      }
+      if (rawBytes == null || rawBytes.isEmpty) continue;
+      img.Image? decoded;
+      try {
+        decoded = img.decodeImage(rawBytes);
+      } catch (_) {
+        decoded = null;
+      }
+      if (decoded == null) continue;
+
+      final candidates = <img.Image>[
+        decoded,
+        if (decoded.height > 200)
+          img.copyCrop(
+            decoded,
+            x: 0,
+            y: (decoded.height * 0.45).round(),
+            width: decoded.width,
+            height: decoded.height - (decoded.height * 0.45).round(),
+          ),
+      ];
+
+      for (final crop in candidates) {
+        final text = _decodeQrFromImg(crop);
+        if (text == null || text.isEmpty) continue;
+        final parsed = parseKraeTimsQrUrlPayload(text);
+        if (parsed != null) return parsed;
+      }
+    }
+    return null;
+  }
+
+  static String? _decodeQrFromImg(img.Image image) {
+    final w = image.width;
+    final h = image.height;
+    if (w < 24 || h < 24) return null;
+    final pixels = Int32List(w * h);
+    var idx = 0;
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        final p = image.getPixel(x, y);
+        pixels[idx++] =
+            (0xFF << 24) | (p.r.toInt() << 16) | (p.g.toInt() << 8) | p.b.toInt();
+      }
+    }
+    final source = RGBLuminanceSource(w, h, pixels);
+    final reader = QRCodeReader();
+    try {
+      return reader.decode(BinaryBitmap(HybridBinarizer(source))).text;
+    } catch (_) {
+      try {
+        return reader.decode(BinaryBitmap(GlobalHistogramBinarizer(source))).text;
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  static ({String sellerPin, String receiptSignature, String qrUrl})?
+      parseKraeTimsQrUrlPayload(String qrText) {
+    final trimmed = qrText.trim();
+    final uri = Uri.tryParse(trimmed);
+    final rawData = uri?.queryParameters['Data'] ?? uri?.queryParameters['data'];
+    if (rawData == null) return null;
+    final clean = rawData.replaceAll(RegExp(r'[\s\-]+'), '').toUpperCase();
+    if (clean.length < 29) return null;
+    final sellerPin = Restaurant.normalizeKraPin(clean.substring(0, 11));
+    final sigRaw = clean.substring(clean.length - 16);
+    if (!RegExp(r'^[A-Z0-9]{16}$').hasMatch(sigRaw)) return null;
+    return (
+      sellerPin: sellerPin,
+      receiptSignature: KraTaxCalculator.formatReceiptSignatureForDisplay(sigRaw),
+      qrUrl: trimmed,
     );
   }
 

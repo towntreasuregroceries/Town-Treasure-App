@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../data/repositories/vault_repository.dart';
 import '../../../data/services/ground_checklist_service.dart';
 import '../../../domain/models/models.dart';
 import '../../core/theme/app_theme.dart';
@@ -455,6 +456,244 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
                 ),
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Owner monitor sheet showing all active Ground Checklists, live progress,
+/// and 1-tap Casual Worker invite token generation from the Invoices screen.
+class GroundChecklistMonitorSheet extends StatefulWidget {
+  const GroundChecklistMonitorSheet({
+    super.key,
+    required this.vault,
+    required this.viewModel,
+    required this.service,
+  });
+
+  final VaultRepository vault;
+  final InvoicesViewModel viewModel;
+  final GroundChecklistService service;
+
+  static Future<void> show(
+    BuildContext context, {
+    required VaultRepository vault,
+    required InvoicesViewModel viewModel,
+    GroundChecklistService? service,
+  }) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surfaceSage,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => FractionallySizedBox(
+        heightFactor: 0.88,
+        child: GroundChecklistMonitorSheet(
+          vault: vault,
+          viewModel: viewModel,
+          service: service ?? viewModel.checklistService,
+        ),
+      ),
+    );
+  }
+
+  @override
+  State<GroundChecklistMonitorSheet> createState() =>
+      _GroundChecklistMonitorSheetState();
+}
+
+class _GroundChecklistMonitorSheetState
+    extends State<GroundChecklistMonitorSheet> {
+  List<GroundChecklist> _lists = const [];
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final rows = await widget.service.listOwnerChecklists();
+      if (!mounted) return;
+      setState(() {
+        _lists = rows;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = UserFriendlyError.format(
+          e,
+          fallback: 'Could not load active ground checklists.',
+        );
+      });
+    }
+  }
+
+  Future<void> _createWorkerInvite() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final invite = await widget.service.createWorkerInvite();
+      if (!mounted) return;
+      final link = 'ttgworker://join?token=${Uri.encodeComponent(invite.token)}';
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Casual Worker Access Token'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Share this token with casual workers to sign in to Town Treasure Ground (valid 30 days):',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 10),
+              SelectableText(
+                invite.token,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: invite.token));
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Worker token copied.')),
+                  );
+                }
+              },
+              child: const Text('Copy Token'),
+            ),
+            FilledButton.icon(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await Share.share(
+                  'Town Treasure Ground Worker Access\nToken: ${invite.token}\nLink: $link',
+                );
+              },
+              icon: const Icon(Icons.share, size: 18),
+              label: const Text('Share'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              UserFriendlyError.format(e, fallback: 'Could not create token.'),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.local_shipping_outlined, color: AppTheme.forestGreen),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Ground Checklists Monitor',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                FilledButton.icon(
+                  onPressed: _busy ? null : _createWorkerInvite,
+                  style: FilledButton.styleFrom(backgroundColor: AppTheme.forestGreen),
+                  icon: const Icon(Icons.group_add_outlined, size: 18),
+                  label: const Text('Worker Token'),
+                ),
+                IconButton(
+                  onPressed: _loading ? null : _load,
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _error != null
+                      ? Center(child: Text(_error!, textAlign: TextAlign.center))
+                      : _lists.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'No active ground checklists yet.\nSave a new invoice or open an invoice and tap "Checklist".',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: AppTheme.slateMuted),
+                              ),
+                            )
+                          : ListView.separated(
+                              itemCount: _lists.length,
+                              separatorBuilder: (_, _) => const SizedBox(height: 8),
+                              itemBuilder: (_, idx) {
+                                final c = _lists[idx];
+                                final inv = widget.vault.invoices
+                                    .where((i) => i.id == c.invoiceId)
+                                    .firstOrNull;
+                                return Card(
+                                  child: ListTile(
+                                    title: Text(
+                                      '${c.restaurantName} · ${c.invoiceNumber}',
+                                      style: const TextStyle(fontWeight: FontWeight.w700),
+                                    ),
+                                    subtitle: Text(
+                                      'Bought: ${c.boughtCount}/${c.items.length} · At Loading Area: ${c.loadedCount}/${c.items.length}'
+                                      '${c.delegatedSpentTotal > 0 ? ' · Delegated: KSh ${c.delegatedSpentTotal.toStringAsFixed(0)}' : ''}',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                    trailing: const Icon(Icons.chevron_right),
+                                    onTap: inv == null
+                                        ? null
+                                        : () async {
+                                            await GroundChecklistSheet.show(
+                                              context,
+                                              invoice: inv,
+                                              viewModel: widget.viewModel,
+                                              service: widget.service,
+                                            );
+                                            _load();
+                                          },
+                                  ),
+                                );
+                              },
+                            ),
+            ),
           ],
         ),
       ),

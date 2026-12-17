@@ -1034,11 +1034,17 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                     ),
                     trailing: OutlinedButton(
                       key: const Key('btn_invoice_ground_checklist'),
-                      onPressed: () => GroundChecklistSheet.show(
-                        context,
-                        invoice: inv,
-                        viewModel: context.read<InvoicesViewModel>(),
-                      ),
+                      onPressed: () {
+                        InvoicesViewModel? vm;
+                        try {
+                          vm = context.read<InvoicesViewModel>();
+                        } catch (_) {}
+                        GroundChecklistSheet.show(
+                          context,
+                          invoice: inv,
+                          viewModel: vm ?? InvoicesViewModel(vault: vault),
+                        );
+                      },
                       child: const Text('Checklist'),
                     ),
                   ),

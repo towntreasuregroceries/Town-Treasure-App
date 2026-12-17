@@ -157,6 +157,20 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
     }
   }
 
+  Future<void> _resetToken({String? notice}) async {
+    _pollTimer?.cancel();
+    await widget.localStorage.deleteKey(WorkerPortalScreen.keyWorkerInviteToken);
+    if (!mounted) return;
+    setState(() {
+      _inviteToken = '';
+      _loading = false;
+      _error = null;
+    });
+    if (notice != null && notice.isNotEmpty) {
+      _showSnack(notice);
+    }
+  }
+
   Future<void> _refreshChecklists({bool silent = false}) async {
     if (_inviteToken.isEmpty) return;
     if (!silent) {
@@ -371,6 +385,11 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Change Token',
+            onPressed: () => _resetToken(),
+            icon: const Icon(Icons.vpn_key_outlined),
+          ),
+          IconButton(
             tooltip: 'Switch Worker Name',
             onPressed: _changeWorkerName,
             icon: const Icon(Icons.person_outline),
@@ -395,6 +414,12 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
                       OutlinedButton(
                         onPressed: _refreshChecklists,
                         child: const Text('Retry'),
+                      ),
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        onPressed: () => _resetToken(),
+                        icon: const Icon(Icons.vpn_key_outlined),
+                        label: const Text('Change / Enter New Token'),
                       ),
                     ],
                   )
