@@ -74,19 +74,35 @@ class GroundChecklistService {
     );
   }
 
-  Future<List<GroundChecklist>> listOwnerChecklists() async {
+  Future<({List<GroundChecklist> checklists, List<UnifiedProductChecklist> unified})>
+      listOwnerBoard() async {
     final token = await _requireAccessToken();
     final res = await _http
         .get(_uri('/checklists'), headers: _headers(bearerToken: token))
         .timeout(const Duration(seconds: 25));
     final data = _decode(res, 'Could not load ground checklists');
-    final raw = data['checklists'];
-    if (raw is! List) return const [];
-    return raw
-        .whereType<Map>()
-        .map((m) => GroundChecklist.fromJson(Map<String, dynamic>.from(m)))
-        .toList();
+    final rawLists = data['checklists'];
+    final rawUnified = data['unified_products'];
+    return (
+      checklists: rawLists is List
+          ? rawLists
+              .whereType<Map>()
+              .map((m) => GroundChecklist.fromJson(Map<String, dynamic>.from(m)))
+              .toList()
+          : const <GroundChecklist>[],
+      unified: rawUnified is List
+          ? rawUnified
+              .whereType<Map>()
+              .map((m) => UnifiedProductChecklist.fromJson(
+                    Map<String, dynamic>.from(m),
+                  ))
+              .toList()
+          : const <UnifiedProductChecklist>[],
+    );
   }
+
+  Future<List<GroundChecklist>> listOwnerChecklists() async =>
+      (await listOwnerBoard()).checklists;
 
   Future<GroundChecklist> syncInvoiceChecklist(Invoice invoice) async {
     final token = await _requireAccessToken();
@@ -119,19 +135,26 @@ class GroundChecklistService {
     required String checklistId,
     required String itemId,
     bool? boughtByOwner,
+    double? boughtQty,
+    String? boughtLocation,
     bool? delegatedToWorker,
     double? delegatedBudget,
     bool? appliedToInvoiceCost,
     bool? loadedByWorker,
+    double? loadedQty,
+    String? ownerNote,
   }) async {
     final token = await _requireAccessToken();
     final payload = <String, dynamic>{
-      if (boughtByOwner != null) 'bought_by_owner': boughtByOwner,
-      if (delegatedToWorker != null) 'delegated_to_worker': delegatedToWorker,
-      if (delegatedBudget != null) 'delegated_budget': delegatedBudget,
-      if (appliedToInvoiceCost != null)
-        'applied_to_invoice_cost': appliedToInvoiceCost,
-      if (loadedByWorker != null) 'loaded_by_worker': loadedByWorker,
+      'bought_by_owner': ?boughtByOwner,
+      'bought_qty': ?boughtQty,
+      'bought_location': ?boughtLocation,
+      'delegated_to_worker': ?delegatedToWorker,
+      'delegated_budget': ?delegatedBudget,
+      'applied_to_invoice_cost': ?appliedToInvoiceCost,
+      'loaded_by_worker': ?loadedByWorker,
+      'loaded_qty': ?loadedQty,
+      'owner_note': ?ownerNote,
     };
     final res = await _http
         .patch(
@@ -146,6 +169,37 @@ class GroundChecklistService {
     return GroundChecklistItem.fromJson(
       Map<String, dynamic>.from(data['item'] as Map),
     );
+  }
+
+  Future<void> updateOwnerUnifiedProduct({
+    required List<String> itemIds,
+    bool? boughtByOwner,
+    double? boughtQty,
+    String? boughtLocation,
+    bool? delegatedToWorker,
+    bool? loadedByWorker,
+    double? loadedQty,
+    String? ownerNote,
+  }) async {
+    final token = await _requireAccessToken();
+    final payload = <String, dynamic>{
+      'item_ids': itemIds,
+      'bought_by_owner': ?boughtByOwner,
+      'bought_qty': ?boughtQty,
+      'bought_location': ?boughtLocation,
+      'delegated_to_worker': ?delegatedToWorker,
+      'loaded_by_worker': ?loadedByWorker,
+      'loaded_qty': ?loadedQty,
+      'owner_note': ?ownerNote,
+    };
+    final res = await _http
+        .post(
+          _uri('/checklists/unified/update'),
+          headers: _headers(bearerToken: token),
+          body: jsonEncode(payload),
+        )
+        .timeout(const Duration(seconds: 25));
+    _decode(res, 'Could not update unified product');
   }
 
   Future<bool> confirmChecklistDone(String checklistId) async {
@@ -175,8 +229,13 @@ class GroundChecklistService {
 
   // ── Casual Worker API (Invite-Token Auth) ──────────────────────────────────
 
-  Future<({String ownerName, String expiresAt, List<GroundChecklist> checklists})>
-      workerListChecklists(String inviteToken) async {
+  Future<
+      ({
+        String ownerName,
+        String expiresAt,
+        List<GroundChecklist> checklists,
+        List<UnifiedProductChecklist> unified,
+      })> workerListChecklists(String inviteToken) async {
     final res = await _http
         .post(
           _uri('/worker'),
@@ -189,16 +248,24 @@ class GroundChecklistService {
         .timeout(const Duration(seconds: 25));
     final data = _decode(res, 'Could not load ground checklists');
     final raw = data['checklists'];
-    final lists = raw is List
-        ? raw
-            .whereType<Map>()
-            .map((m) => GroundChecklist.fromJson(Map<String, dynamic>.from(m)))
-            .toList()
-        : const <GroundChecklist>[];
+    final rawUnified = data['unified_products'];
     return (
       ownerName: (data['owner_name'] ?? 'Vero').toString(),
       expiresAt: (data['expires_at'] ?? '').toString(),
-      checklists: lists,
+      checklists: raw is List
+          ? raw
+              .whereType<Map>()
+              .map((m) => GroundChecklist.fromJson(Map<String, dynamic>.from(m)))
+              .toList()
+          : const <GroundChecklist>[],
+      unified: rawUnified is List
+          ? rawUnified
+              .whereType<Map>()
+              .map((m) => UnifiedProductChecklist.fromJson(
+                    Map<String, dynamic>.from(m),
+                  ))
+              .toList()
+          : const <UnifiedProductChecklist>[],
     );
   }
 
@@ -229,11 +296,36 @@ class GroundChecklistService {
     );
   }
 
+  Future<void> workerRecordUnifiedDelegated({
+    required String inviteToken,
+    required List<String> itemIds,
+    required String workerName,
+    required double amountSpent,
+    double? qtyBought,
+  }) async {
+    final res = await _http
+        .post(
+          _uri('/worker'),
+          headers: _headers(),
+          body: jsonEncode({
+            'action': 'record_unified_delegated',
+            'invite_token': inviteToken.trim(),
+            'item_ids': itemIds,
+            'worker_name': workerName.trim(),
+            'amount_spent': amountSpent,
+            if (qtyBought != null && qtyBought > 0) 'qty_bought': qtyBought,
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+    _decode(res, 'Could not save unified delegated purchase');
+  }
+
   Future<GroundChecklistItem> workerSetItemLoaded({
     required String inviteToken,
     required String itemId,
     required String workerName,
-    required bool loaded,
+    bool? loaded,
+    double? loadedQty,
   }) async {
     final res = await _http
         .post(
@@ -244,7 +336,8 @@ class GroundChecklistService {
             'invite_token': inviteToken.trim(),
             'item_id': itemId,
             'worker_name': workerName.trim(),
-            'loaded': loaded,
+            'loaded': ?loaded,
+            'loaded_qty': ?loadedQty,
           }),
         )
         .timeout(const Duration(seconds: 25));
@@ -252,5 +345,71 @@ class GroundChecklistService {
     return GroundChecklistItem.fromJson(
       Map<String, dynamic>.from(data['item'] as Map),
     );
+  }
+
+  Future<void> workerSetUnifiedLoaded({
+    required String inviteToken,
+    required List<String> itemIds,
+    required String workerName,
+    required double loadedQty,
+  }) async {
+    final res = await _http
+        .post(
+          _uri('/worker'),
+          headers: _headers(),
+          body: jsonEncode({
+            'action': 'mark_unified_loaded',
+            'invite_token': inviteToken.trim(),
+            'item_ids': itemIds,
+            'worker_name': workerName.trim(),
+            'loaded_qty': loadedQty,
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+    _decode(res, 'Could not update unified loading quantity');
+  }
+
+  Future<void> workerUpdateItemNote({
+    required String inviteToken,
+    required String itemId,
+    required String workerName,
+    required String note,
+  }) async {
+    final res = await _http
+        .post(
+          _uri('/worker'),
+          headers: _headers(),
+          body: jsonEncode({
+            'action': 'update_note',
+            'invite_token': inviteToken.trim(),
+            'item_id': itemId,
+            'worker_name': workerName.trim(),
+            'worker_note': note.trim(),
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+    _decode(res, 'Could not save note');
+  }
+
+  Future<void> workerUpdateUnifiedNote({
+    required String inviteToken,
+    required List<String> itemIds,
+    required String workerName,
+    required String note,
+  }) async {
+    final res = await _http
+        .post(
+          _uri('/worker'),
+          headers: _headers(),
+          body: jsonEncode({
+            'action': 'update_unified_note',
+            'invite_token': inviteToken.trim(),
+            'item_ids': itemIds,
+            'worker_name': workerName.trim(),
+            'worker_note': note.trim(),
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+    _decode(res, 'Could not save unified note');
   }
 }

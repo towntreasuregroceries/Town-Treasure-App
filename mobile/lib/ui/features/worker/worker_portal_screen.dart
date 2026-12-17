@@ -8,11 +8,35 @@ import '../../../domain/models/models.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
 
+Widget _workerInlineSpinner(bool busy, Widget normalIcon) {
+  if (!busy) return normalIcon;
+  return const SizedBox(
+    width: 14,
+    height: 14,
+    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+  );
+}
+
+Widget _workerInlineDarkSpinner(bool busy, Widget normalIcon) {
+  if (!busy) return normalIcon;
+  return const SizedBox(
+    width: 14,
+    height: 14,
+    child: CircularProgressIndicator(strokeWidth: 2),
+  );
+}
+
+String _fmtWQty(double v) =>
+    v % 1 == 0 ? v.toInt().toString() : v.toStringAsFixed(1);
+
 /// Standalone Casual Worker Ground Checklist screen.
 ///
-/// Displays active checklists derived from Vero's invoices (hiding all sell
-/// prices & profit data), allows delegated purchase amount entry, and tracks
-/// movement from buying point to the loading area.
+/// Features:
+/// - **Unified Products** view (default): consolidates identical products across
+///   multiple invoices, explains the exact restaurant split, shows % at loading
+///   dock vs remaining to buy/transport, and allows partial loading updates.
+/// - **By Order** view: lets workers separate/dispense items per restaurant order.
+/// - **Two-Way Notes** & **Per-Button Inline Spinners** (zero full-screen flicker).
 class WorkerPortalScreen extends StatefulWidget {
   const WorkerPortalScreen({
     super.key,
@@ -38,8 +62,10 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
   String _workerName = '';
   String _ownerName = 'Vero';
   List<GroundChecklist> _checklists = const [];
-  bool _loading = true;
-  bool _busy = false;
+  List<UnifiedProductChecklist> _unified = const [];
+  bool _initialLoading = true;
+  bool _showUnified = true;
+  final Set<String> _pendingKeys = <String>{};
   String? _error;
   Timer? _pollTimer;
 
@@ -77,7 +103,7 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
       await _refreshChecklists();
       _startPolling();
     } else {
-      setState(() => _loading = false);
+      setState(() => _initialLoading = false);
     }
   }
 
@@ -86,7 +112,7 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
     _pollTimer = Timer.periodic(
       const Duration(seconds: 20),
       (_) {
-        if (mounted && _inviteToken.isNotEmpty && !_busy) {
+        if (mounted && _inviteToken.isNotEmpty && _pendingKeys.isEmpty) {
           unawaited(_refreshChecklists(silent: true));
         }
       },
@@ -119,9 +145,24 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
     setState(() {
       _inviteToken = token;
       _workerName = name;
+      _initialLoading = true;
     });
     await _refreshChecklists();
     _startPolling();
+  }
+
+  Future<void> _resetToken({String? notice}) async {
+    _pollTimer?.cancel();
+    await widget.localStorage.deleteKey(WorkerPortalScreen.keyWorkerInviteToken);
+    if (!mounted) return;
+    setState(() {
+      _inviteToken = '';
+      _initialLoading = false;
+      _error = null;
+    });
+    if (notice != null && notice.isNotEmpty) {
+      _showSnack(notice);
+    }
   }
 
   Future<void> _changeWorkerName() async {
@@ -157,25 +198,13 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
     }
   }
 
-  Future<void> _resetToken({String? notice}) async {
-    _pollTimer?.cancel();
-    await widget.localStorage.deleteKey(WorkerPortalScreen.keyWorkerInviteToken);
-    if (!mounted) return;
-    setState(() {
-      _inviteToken = '';
-      _loading = false;
-      _error = null;
-    });
-    if (notice != null && notice.isNotEmpty) {
-      _showSnack(notice);
-    }
-  }
-
-  Future<void> _refreshChecklists({bool silent = false}) async {
+  Future<void> _refreshChecklists({bool silent = false, String? actionKey}) async {
     if (_inviteToken.isEmpty) return;
-    if (!silent) {
+    if (actionKey != null) {
+      setState(() => _pendingKeys.add(actionKey));
+    } else if (!silent && _checklists.isEmpty && _unified.isEmpty) {
       setState(() {
-        _loading = true;
+        _initialLoading = true;
         _error = null;
       });
     }
@@ -186,43 +215,67 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
       setState(() {
         _ownerName = res.ownerName;
         _checklists = res.checklists;
-        _loading = false;
+        _unified = res.unified;
+        _initialLoading = false;
         _error = null;
       });
     } catch (e) {
       if (!mounted) return;
       if (!silent) {
         setState(() {
-          _loading = false;
-          _error = UserFriendlyError.format(
-            e,
-            fallback: 'Could not sync checklists right now.',
-          );
+          _initialLoading = false;
+          if (_checklists.isEmpty && _unified.isEmpty) {
+            _error = UserFriendlyError.format(
+              e,
+              fallback: 'Could not sync checklists right now.',
+            );
+          }
         });
+      }
+    } finally {
+      if (mounted && actionKey != null) {
+        setState(() => _pendingKeys.remove(actionKey));
       }
     }
   }
 
-  Future<void> _recordDelegatedPurchase(GroundChecklistItem item) async {
+  Future<void> _runAction(String key, Future<void> Function() task) async {
+    if (_pendingKeys.contains(key)) return;
+    setState(() => _pendingKeys.add(key));
+    try {
+      await task();
+      await _refreshChecklists(silent: true);
+    } catch (e) {
+      _showSnack(UserFriendlyError.format(e, fallback: 'Update failed.'));
+    } finally {
+      if (mounted) setState(() => _pendingKeys.remove(key));
+    }
+  }
+
+  Future<void> _recordDelegated({
+    required String actionKey,
+    required String title,
+    required double targetQty,
+    required String unit,
+    required double initialSpent,
+    required double initialQty,
+    required Future<void> Function(double amountSpent, double qtyBought) onSubmit,
+  }) async {
     final amountCtrl = TextEditingController(
-      text: item.delegatedAmountSpent > 0
-          ? item.delegatedAmountSpent.toStringAsFixed(0)
-          : '',
+      text: initialSpent > 0 ? initialSpent.toStringAsFixed(0) : '',
     );
     final qtyCtrl = TextEditingController(
-      text: (item.delegatedQtyBought > 0 ? item.delegatedQtyBought : item.qty)
-          .toStringAsFixed(item.qty % 1 == 0 ? 0 : 1),
+      text: _fmtWQty(initialQty > 0 ? initialQty : targetQty),
     );
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Record Purchase · ${item.itemName}'),
+        title: Text('Record Purchase · $title'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Target: ${item.qty % 1 == 0 ? item.qty.toInt() : item.qty} ${item.unit}'
-              '${item.delegatedBudget > 0 ? ' · Budget: KSh ${item.delegatedBudget.toStringAsFixed(0)}' : ''}',
+              'Total Needed: ${_fmtWQty(targetQty)} $unit',
               style: const TextStyle(fontSize: 12.5, color: AppTheme.slateMuted),
             ),
             const SizedBox(height: 12),
@@ -240,7 +293,7 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
               controller: qtyCtrl,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
-                labelText: 'Quantity Bought (${item.unit})',
+                labelText: 'Quantity Bought ($unit)',
                 border: const OutlineInputBorder(),
               ),
             ),
@@ -259,7 +312,7 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
       ),
     );
     final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
-    final qty = double.tryParse(qtyCtrl.text.trim());
+    final qty = double.tryParse(qtyCtrl.text.trim()) ?? targetQty;
     amountCtrl.dispose();
     qtyCtrl.dispose();
     if (ok != true) return;
@@ -267,48 +320,96 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
       _showSnack('Enter an amount greater than 0.');
       return;
     }
-
-    setState(() => _busy = true);
-    try {
-      await widget.checklistService.workerRecordDelegatedPurchase(
-        inviteToken: _inviteToken,
-        itemId: item.id,
-        workerName: _workerName.isNotEmpty ? _workerName : 'Casual Worker',
-        amountSpent: amount,
-        qtyBought: qty,
-      );
-      await _refreshChecklists(silent: true);
-      _showSnack('Recorded KSh ${amount.toStringAsFixed(0)} for ${item.itemName}.');
-    } catch (e) {
-      _showSnack(UserFriendlyError.format(e, fallback: 'Could not save amount.'));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    await _runAction(actionKey, () => onSubmit(amount, qty));
   }
 
-  Future<void> _toggleLoaded(GroundChecklistItem item) async {
-    if (!item.loadedByWorker && !item.isReadyForLoading) {
-      _showSnack(
-        item.delegatedToWorker
-            ? 'Record the delegated purchase amount (KSh) first before marking loaded.'
-            : 'Wait until Vero marks this item as Bought first.',
-      );
-      return;
-    }
-    setState(() => _busy = true);
-    try {
-      await widget.checklistService.workerSetItemLoaded(
-        inviteToken: _inviteToken,
-        itemId: item.id,
-        workerName: _workerName.isNotEmpty ? _workerName : 'Casual Worker',
-        loaded: !item.loadedByWorker,
-      );
-      await _refreshChecklists(silent: true);
-    } catch (e) {
-      _showSnack(UserFriendlyError.format(e, fallback: 'Could not update status.'));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  Future<void> _setPartialLoadedDialog({
+    required String actionKey,
+    required String title,
+    required double totalQty,
+    required double currentLoaded,
+    required double maxBought,
+    required String unit,
+    required Future<void> Function(double loadedQty) onSubmit,
+  }) async {
+    final ctrl = TextEditingController(
+      text: _fmtWQty(currentLoaded > 0 ? currentLoaded : maxBought),
+    );
+    final val = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('At Loading Dock · $title'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Needed: ${_fmtWQty(totalQty)} $unit · Bought so far: ${_fmtWQty(maxBought)} $unit',
+              style: const TextStyle(fontSize: 12.5, color: AppTheme.slateMuted),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Qty currently at Loading Dock ($unit)',
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(ctx, double.tryParse(ctrl.text.trim())),
+            child: const Text('Save Qty'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (val == null || val < 0) return;
+    await _runAction(actionKey, () => onSubmit(val));
+  }
+
+  Future<void> _editWorkerNote({
+    required String actionKey,
+    required String title,
+    required String currentNote,
+    required Future<void> Function(String note) onSubmit,
+  }) async {
+    final ctrl = TextEditingController(text: currentNote);
+    final note = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Worker Note · $title'),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            hintText: 'e.g. 40 kgs moved to loading bay, 60 kgs still at stall',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save Note'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (note == null) return;
+    await _runAction(actionKey, () => onSubmit(note));
   }
 
   void _showSnack(String msg) {
@@ -396,102 +497,400 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
           ),
           IconButton(
             tooltip: 'Refresh',
-            onPressed: _loading ? null : _refreshChecklists,
-            icon: const Icon(Icons.refresh),
+            onPressed: _pendingKeys.contains('refresh')
+                ? null
+                : () => _refreshChecklists(actionKey: 'refresh'),
+            icon: _workerInlineDarkSpinner(
+              _pendingKeys.contains('refresh'),
+              const Icon(Icons.refresh),
+            ),
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _refreshChecklists,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-                ? ListView(
-                    padding: const EdgeInsets.all(24),
-                    children: [
-                      Text(_error!, textAlign: TextAlign.center),
-                      const SizedBox(height: 12),
-                      OutlinedButton(
-                        onPressed: _refreshChecklists,
-                        child: const Text('Retry'),
-                      ),
-                      const SizedBox(height: 10),
-                      FilledButton.icon(
-                        onPressed: () => _resetToken(),
-                        icon: const Icon(Icons.vpn_key_outlined),
-                        label: const Text('Change / Enter New Token'),
-                      ),
-                    ],
-                  )
-                : _checklists.isEmpty
-                    ? ListView(
-                        padding: const EdgeInsets.all(28),
-                        children: const [
-                          Icon(
-                            Icons.check_circle_outline,
-                            size: 56,
-                            color: AppTheme.forestGreen,
-                          ),
-                          SizedBox(height: 12),
-                          Text(
-                            'No active dispatch checklists right now.\nNew invoices from Vero will appear here automatically.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: AppTheme.slateMuted),
-                          ),
-                        ],
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.all(14),
-                        itemCount: _checklists.length,
-                        itemBuilder: (_, idx) {
-                          final list = _checklists[idx];
-                          return Card(
-                            margin: const EdgeInsets.only(bottom: 14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+            child: SegmentedButton<bool>(
+              segments: [
+                ButtonSegment(
+                  value: true,
+                  icon: const Icon(Icons.layers_outlined, size: 16),
+                  label: Text('Unified Products (${_unified.length})'),
+                ),
+                ButtonSegment(
+                  value: false,
+                  icon: const Icon(Icons.receipt_long_outlined, size: 16),
+                  label: Text('By Order (${_checklists.length})'),
+                ),
+              ],
+              selected: {_showUnified},
+              onSelectionChanged: (s) => setState(() => _showUnified = s.first),
+            ),
+          ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: () => _refreshChecklists(silent: true),
+              child: _initialLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _error != null
+                      ? ListView(
+                          padding: const EdgeInsets.all(24),
+                          children: [
+                            Text(_error!, textAlign: TextAlign.center),
+                            const SizedBox(height: 12),
+                            OutlinedButton(
+                              onPressed: () => _refreshChecklists(actionKey: 'refresh'),
+                              child: const Text('Retry'),
                             ),
-                            child: Padding(
-                              padding: const EdgeInsets.all(14),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          '${list.restaurantName} · ${list.invoiceNumber}',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w800,
-                                            fontSize: 15,
-                                          ),
-                                        ),
-                                      ),
-                                      Text(
-                                        '${list.loadedCount}/${list.items.length} Loaded',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 12,
-                                          color: AppTheme.forestGreen,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 10),
-                                  ...list.items.map((item) => _buildItemRow(item)),
-                                ],
-                              ),
+                            const SizedBox(height: 10),
+                            FilledButton.icon(
+                              onPressed: () => _resetToken(),
+                              icon: const Icon(Icons.vpn_key_outlined),
+                              label: const Text('Change / Enter New Token'),
                             ),
-                          );
-                        },
-                      ),
+                          ],
+                        )
+                      : _showUnified
+                          ? _buildUnifiedList()
+                          : _buildOrderList(),
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildItemRow(GroundChecklistItem item) {
-    final qtyText = item.qty % 1 == 0
-        ? item.qty.toInt().toString()
-        : item.qty.toStringAsFixed(1);
+  Widget _buildUnifiedList() {
+    if (_unified.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(28),
+        children: const [
+          Icon(Icons.check_circle_outline, size: 56, color: AppTheme.forestGreen),
+          SizedBox(height: 12),
+          Text(
+            'No active products to procure right now.\nNew invoices from Vero will appear here automatically.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppTheme.slateMuted),
+          ),
+        ],
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(14),
+      itemCount: _unified.length,
+      itemBuilder: (_, idx) {
+        final p = _unified[idx];
+        final loadKey = 'uload:${p.key}';
+        final pLoadKey = 'upload:${p.key}';
+        final delegKey = 'udeleg:${p.key}';
+        final noteKey = 'unote:${p.key}';
+        final allLoaded = p.loadedPercent == 100;
+
+        return Card(
+          margin: const EdgeInsets.only(bottom: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${p.itemName} — ${_fmtWQty(p.totalQty)} ${p.unit}',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: allLoaded ? AppTheme.successSurface : AppTheme.infoSurface,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '${p.loadedPercent}% at Dock (${_fmtWQty(p.loadedQty)}/${_fmtWQty(p.totalQty)})',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: allLoaded ? AppTheme.forestGreen : AppTheme.info,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Split at Loading Area: ${p.breakdownExplanation}',
+                  style: const TextStyle(fontSize: 12, color: AppTheme.slateMuted),
+                ),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(
+                  value: p.totalQty > 0 ? p.loadedQty / p.totalQty : 0,
+                  minHeight: 6,
+                  borderRadius: BorderRadius.circular(4),
+                  color: AppTheme.forestGreen,
+                  backgroundColor: AppTheme.borderSubtle,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Bought so far: ${_fmtWQty(p.availableBoughtQty)}/${_fmtWQty(p.totalQty)} ${p.unit}'
+                  ' · Remaining to dock: ${_fmtWQty(p.remainingToLoad)} ${p.unit}',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.slateInk,
+                  ),
+                ),
+                if (p.boughtLocation.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.location_on, size: 14, color: AppTheme.forestGreen),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            'Pickup from: ${p.boughtLocation}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.forestGreenDeep,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (p.ownerNote.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Vero note: ${p.ownerNote}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.forestGreenDeep,
+                      ),
+                    ),
+                  ),
+                if (p.workerNote.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '${p.workerNoteBy.isNotEmpty ? p.workerNoteBy : 'Worker'} note: ${p.workerNote}',
+                      style: const TextStyle(fontSize: 12, color: AppTheme.info),
+                    ),
+                  ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    if (p.delegatedToWorker)
+                      OutlinedButton.icon(
+                        onPressed: _pendingKeys.contains(delegKey)
+                            ? null
+                            : () => _recordDelegated(
+                                  actionKey: delegKey,
+                                  title: p.itemName,
+                                  targetQty: p.totalQty,
+                                  unit: p.unit,
+                                  initialSpent: p.delegatedAmountSpent,
+                                  initialQty: p.delegatedQtyBought,
+                                  onSubmit: (amt, qty) =>
+                                      widget.checklistService.workerRecordUnifiedDelegated(
+                                    inviteToken: _inviteToken,
+                                    itemIds: p.itemIds,
+                                    workerName: _workerName.isNotEmpty
+                                        ? _workerName
+                                        : 'Casual Worker',
+                                    amountSpent: amt,
+                                    qtyBought: qty,
+                                  ),
+                                ),
+                        icon: _workerInlineDarkSpinner(
+                          _pendingKeys.contains(delegKey),
+                          const Icon(Icons.payments_outlined, size: 16),
+                        ),
+                        label: Text(
+                          p.delegatedAmountSpent > 0
+                              ? 'Spent: KSh ${p.delegatedAmountSpent.toStringAsFixed(0)}'
+                              : 'Record Purchase (KSh)',
+                        ),
+                      ),
+                    FilledButton.icon(
+                      onPressed: _pendingKeys.contains(loadKey)
+                          ? null
+                          : () {
+                              if (!allLoaded && p.availableBoughtQty <= 0) {
+                                _showSnack(
+                                  p.delegatedToWorker
+                                      ? 'Record the delegated purchase amount first.'
+                                      : 'Wait until Vero marks some quantity as Bought.',
+                                );
+                                return;
+                              }
+                              final nextQty =
+                                  allLoaded ? 0.0 : p.availableBoughtQty;
+                              _runAction(
+                                loadKey,
+                                () => widget.checklistService.workerSetUnifiedLoaded(
+                                  inviteToken: _inviteToken,
+                                  itemIds: p.itemIds,
+                                  workerName: _workerName.isNotEmpty
+                                      ? _workerName
+                                      : 'Casual Worker',
+                                  loadedQty: nextQty,
+                                ),
+                              );
+                            },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: allLoaded
+                            ? AppTheme.forestGreen
+                            : (p.availableBoughtQty > 0
+                                ? AppTheme.slateInk
+                                : AppTheme.slateMuted),
+                      ),
+                      icon: _workerInlineSpinner(
+                        _pendingKeys.contains(loadKey),
+                        Icon(
+                          allLoaded
+                              ? Icons.check_circle
+                              : Icons.local_shipping_outlined,
+                          size: 16,
+                        ),
+                      ),
+                      label: Text(
+                        allLoaded
+                            ? '100% at Loading Area'
+                            : (p.availableBoughtQty > 0
+                                ? 'Mark ${_fmtWQty(p.availableBoughtQty)} ${p.unit} Loaded'
+                                : 'Waiting Vero'),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _pendingKeys.contains(pLoadKey)
+                          ? null
+                          : () => _setPartialLoadedDialog(
+                                actionKey: pLoadKey,
+                                title: p.itemName,
+                                totalQty: p.totalQty,
+                                currentLoaded: p.loadedQty,
+                                maxBought: p.availableBoughtQty,
+                                unit: p.unit,
+                                onSubmit: (q) =>
+                                    widget.checklistService.workerSetUnifiedLoaded(
+                                  inviteToken: _inviteToken,
+                                  itemIds: p.itemIds,
+                                  workerName: _workerName.isNotEmpty
+                                      ? _workerName
+                                      : 'Casual Worker',
+                                  loadedQty: q,
+                                ),
+                              ),
+                      icon: _workerInlineDarkSpinner(
+                        _pendingKeys.contains(pLoadKey),
+                        const Icon(Icons.percent, size: 15),
+                      ),
+                      label: const Text('Partial Qty'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _pendingKeys.contains(noteKey)
+                          ? null
+                          : () => _editWorkerNote(
+                                actionKey: noteKey,
+                                title: p.itemName,
+                                currentNote: p.workerNote,
+                                onSubmit: (note) =>
+                                    widget.checklistService.workerUpdateUnifiedNote(
+                                  inviteToken: _inviteToken,
+                                  itemIds: p.itemIds,
+                                  workerName: _workerName.isNotEmpty
+                                      ? _workerName
+                                      : 'Casual Worker',
+                                  note: note,
+                                ),
+                              ),
+                      icon: _workerInlineDarkSpinner(
+                        _pendingKeys.contains(noteKey),
+                        const Icon(Icons.comment_outlined, size: 15),
+                      ),
+                      label: Text(p.workerNote.isNotEmpty ? 'Edit Note' : 'Note'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildOrderList() {
+    if (_checklists.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(28),
+        children: const [
+          Icon(Icons.check_circle_outline, size: 56, color: AppTheme.forestGreen),
+          SizedBox(height: 12),
+          Text(
+            'No active dispatch checklists right now.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppTheme.slateMuted),
+          ),
+        ],
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.all(14),
+      itemCount: _checklists.length,
+      itemBuilder: (_, idx) {
+        final list = _checklists[idx];
+        return Card(
+          margin: const EdgeInsets.only(bottom: 14),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${list.restaurantName} · ${list.invoiceNumber}',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                    ),
+                    Text(
+                      '${list.loadedCount}/${list.items.length} Loaded',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                        color: AppTheme.forestGreen,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ...list.items.map((item) => _buildOrderItemRow(item)),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildOrderItemRow(GroundChecklistItem item) {
+    final loadKey = 'iload:${item.id}';
+    final pLoadKey = 'ipload:${item.id}';
+    final delegKey = 'ideleg:${item.id}';
+    final noteKey = 'inote:${item.id}';
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),
@@ -513,30 +912,58 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
             children: [
               Expanded(
                 child: Text(
-                  '${item.itemName} — $qtyText ${item.unit}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
-                  ),
+                  '${item.itemName} — ${_fmtWQty(item.qty)} ${item.unit}',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                 ),
               ),
-              if (item.boughtByOwner)
-                const Chip(
-                  label: Text('Bought by Vero', style: TextStyle(fontSize: 11)),
-                  visualDensity: VisualDensity.compact,
-                )
-              else if (item.delegatedToWorker)
-                const Chip(
-                  label: Text('Delegated', style: TextStyle(fontSize: 11)),
-                  visualDensity: VisualDensity.compact,
-                )
-              else
-                const Chip(
-                  label: Text('Waiting Vero', style: TextStyle(fontSize: 11)),
-                  visualDensity: VisualDensity.compact,
+              Text(
+                '${item.loadedPercent}% Loaded',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: item.loadedPercent == 100
+                      ? AppTheme.forestGreen
+                      : AppTheme.slateMuted,
                 ),
+              ),
             ],
           ),
+          if (item.boughtLocation.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                children: [
+                  const Icon(Icons.location_on, size: 13, color: AppTheme.forestGreen),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      'Pickup from: ${item.boughtLocation}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.forestGreenDeep,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (item.ownerNote.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Vero note: ${item.ownerNote}',
+                style: const TextStyle(fontSize: 12, color: AppTheme.forestGreenDeep),
+              ),
+            ),
+          if (item.workerNote.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                '${item.workerNoteBy.isNotEmpty ? item.workerNoteBy : 'Worker'}: ${item.workerNote}',
+                style: const TextStyle(fontSize: 12, color: AppTheme.info),
+              ),
+            ),
           const SizedBox(height: 6),
           Wrap(
             spacing: 8,
@@ -544,16 +971,62 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
             children: [
               if (item.delegatedToWorker)
                 OutlinedButton.icon(
-                  onPressed: _busy ? null : () => _recordDelegatedPurchase(item),
-                  icon: const Icon(Icons.payments_outlined, size: 16),
+                  onPressed: _pendingKeys.contains(delegKey)
+                      ? null
+                      : () => _recordDelegated(
+                            actionKey: delegKey,
+                            title: item.itemName,
+                            targetQty: item.qty,
+                            unit: item.unit,
+                            initialSpent: item.delegatedAmountSpent,
+                            initialQty: item.delegatedQtyBought,
+                            onSubmit: (amt, qty) => widget.checklistService
+                                .workerRecordDelegatedPurchase(
+                              inviteToken: _inviteToken,
+                              itemId: item.id,
+                              workerName: _workerName.isNotEmpty
+                                  ? _workerName
+                                  : 'Casual Worker',
+                              amountSpent: amt,
+                              qtyBought: qty,
+                            ),
+                          ),
+                  icon: _workerInlineDarkSpinner(
+                    _pendingKeys.contains(delegKey),
+                    const Icon(Icons.payments_outlined, size: 16),
+                  ),
                   label: Text(
                     item.hasDelegatedPurchase
-                        ? 'Spent: KSh ${item.delegatedAmountSpent.toStringAsFixed(0)} (Edit)'
-                        : 'Record Purchase (KSh)',
+                        ? 'KSh ${item.delegatedAmountSpent.toStringAsFixed(0)}'
+                        : 'Record KSh',
                   ),
                 ),
               FilledButton.icon(
-                onPressed: _busy ? null : () => _toggleLoaded(item),
+                onPressed: _pendingKeys.contains(loadKey)
+                    ? null
+                    : () {
+                        if (!item.loadedByWorker && !item.isReadyForLoading) {
+                          _showSnack(
+                            item.delegatedToWorker
+                                ? 'Record the delegated purchase amount first.'
+                                : 'Wait until Vero marks this item as Bought first.',
+                          );
+                          return;
+                        }
+                        _runAction(
+                          loadKey,
+                          () => widget.checklistService.workerSetItemLoaded(
+                            inviteToken: _inviteToken,
+                            itemId: item.id,
+                            workerName: _workerName.isNotEmpty
+                                ? _workerName
+                                : 'Casual Worker',
+                            loadedQty: item.loadedByWorker
+                                ? 0
+                                : item.effectiveBoughtQty,
+                          ),
+                        );
+                      },
                 style: FilledButton.styleFrom(
                   backgroundColor: item.loadedByWorker
                       ? AppTheme.forestGreen
@@ -561,17 +1034,69 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
                           ? AppTheme.slateInk
                           : AppTheme.slateMuted),
                 ),
-                icon: Icon(
-                  item.loadedByWorker
-                      ? Icons.check_circle
-                      : Icons.local_shipping_outlined,
-                  size: 16,
+                icon: _workerInlineSpinner(
+                  _pendingKeys.contains(loadKey),
+                  Icon(
+                    item.loadedByWorker
+                        ? Icons.check_circle
+                        : Icons.local_shipping_outlined,
+                    size: 16,
+                  ),
                 ),
                 label: Text(
                   item.loadedByWorker
-                      ? 'At Loading Area (${item.loadedByName})'
-                      : 'Mark at Loading Area',
+                      ? 'Loaded (${item.loadedByName})'
+                      : 'Mark Loaded',
                 ),
+              ),
+              OutlinedButton.icon(
+                onPressed: _pendingKeys.contains(pLoadKey)
+                    ? null
+                    : () => _setPartialLoadedDialog(
+                          actionKey: pLoadKey,
+                          title: item.itemName,
+                          totalQty: item.qty,
+                          currentLoaded: item.effectiveLoadedQty,
+                          maxBought: item.effectiveBoughtQty,
+                          unit: item.unit,
+                          onSubmit: (q) =>
+                              widget.checklistService.workerSetItemLoaded(
+                            inviteToken: _inviteToken,
+                            itemId: item.id,
+                            workerName: _workerName.isNotEmpty
+                                ? _workerName
+                                : 'Casual Worker',
+                            loadedQty: q,
+                          ),
+                        ),
+                icon: _workerInlineDarkSpinner(
+                  _pendingKeys.contains(pLoadKey),
+                  const Icon(Icons.percent, size: 15),
+                ),
+                label: const Text('Partial'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _pendingKeys.contains(noteKey)
+                    ? null
+                    : () => _editWorkerNote(
+                          actionKey: noteKey,
+                          title: item.itemName,
+                          currentNote: item.workerNote,
+                          onSubmit: (note) =>
+                              widget.checklistService.workerUpdateItemNote(
+                            inviteToken: _inviteToken,
+                            itemId: item.id,
+                            workerName: _workerName.isNotEmpty
+                                ? _workerName
+                                : 'Casual Worker',
+                            note: note,
+                          ),
+                        ),
+                icon: _workerInlineDarkSpinner(
+                  _pendingKeys.contains(noteKey),
+                  const Icon(Icons.comment_outlined, size: 15),
+                ),
+                label: const Text('Note'),
               ),
             ],
           ),

@@ -206,5 +206,61 @@ void main() {
       expect(calls, contains('POST /worker'));
       expect(calls, contains('PATCH /checklists/chk_inv-1/items/chkitem_inv-1_0'));
     });
+
+    test('UnifiedProductChecklist explains restaurant split, partial loading %, notes, and pickup spot', () {
+      final unified = UnifiedProductChecklist.fromJson({
+        'key': 'potatoes::kgs',
+        'item_name': 'Potatoes',
+        'unit': 'kgs',
+        'total_qty': 100,
+        'bought_qty': 60,
+        'delegated_qty_bought': 0,
+        'delegated_amount_spent': 0,
+        'loaded_qty': 40,
+        'remaining_to_buy': 40,
+        'remaining_to_load': 60,
+        'loaded_percent': 40,
+        'bought_location': 'Wakulima Stall 14',
+        'owner_note': '40 kgs at dock, 60 kgs coming at 4pm',
+        'worker_note': 'Loaded 40 kgs to bay 2',
+        'worker_note_by': 'Brian',
+        'item_ids': ['i1', 'i2', 'i3'],
+        'breakdown': [
+          {
+            'item_id': 'i1',
+            'checklist_id': 'c1',
+            'invoice_id': 'inv1',
+            'invoice_number': 'TTG-101',
+            'restaurant_name': 'Artcaffe',
+            'qty': 50,
+          },
+          {
+            'item_id': 'i2',
+            'checklist_id': 'c2',
+            'invoice_id': 'inv2',
+            'invoice_number': 'TTG-102',
+            'restaurant_name': 'Java',
+            'qty': 30,
+          },
+          {
+            'item_id': 'i3',
+            'checklist_id': 'c3',
+            'invoice_id': 'inv3',
+            'invoice_number': 'TTG-103',
+            'restaurant_name': 'Thrive',
+            'qty': 20,
+          },
+        ],
+      });
+
+      expect(unified.loadedPercent, 40);
+      expect(unified.remainingToBuy, 40);
+      expect(unified.remainingToLoad, 60);
+      expect(unified.boughtLocation, 'Wakulima Stall 14');
+      expect(
+        unified.breakdownExplanation,
+        '100 kgs = Artcaffe (50 kgs · TTG-101) + Java (30 kgs · TTG-102) + Thrive (20 kgs · TTG-103)',
+      );
+    });
   });
 }

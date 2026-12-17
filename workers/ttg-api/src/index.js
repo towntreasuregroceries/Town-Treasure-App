@@ -1558,19 +1558,158 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
 
       if (body.action === 'list') {
         const checklists = await loadChecklistsForOwner(env, invite.owner_user_id, true);
+        const unifiedProducts = buildUnifiedProducts(checklists);
         return jsonResponse(
           200,
           {
             owner_name: invite.owner_name,
             expires_at: invite.expires_at,
             checklists,
+            unified_products: unifiedProducts,
           },
           request,
         );
       }
 
-      const itemId = cleanText(body.item_id ?? '', 160, true);
       const workerName = cleanText(body.worker_name ?? '', 80, true) || 'Casual Worker';
+      const nowIso = new Date().toISOString();
+
+      // Unified product actions (operate across all active invoice rows for one product)
+      if (
+        body.action === 'mark_unified_loaded' ||
+        body.action === 'record_unified_delegated' ||
+        body.action === 'update_unified_note'
+      ) {
+        const rawIds = Array.isArray(body.item_ids) ? body.item_ids : [];
+        const itemIds = rawIds.map(x => cleanText(x ?? '', 160, true)).filter(Boolean);
+        if (itemIds.length === 0) {
+          return jsonResponse(400, { error: 'item_ids list is required.' }, request);
+        }
+        const rows = [];
+        for (const id of itemIds) {
+          const r = await env.DB.prepare(
+            `SELECT i.*, c.status AS checklist_status
+             FROM ground_checklist_items i
+             JOIN ground_checklists c ON c.id = i.checklist_id
+             WHERE i.id = ? AND i.owner_user_id = ?`,
+          )
+            .bind(id, invite.owner_user_id)
+            .first();
+          if (r && r.checklist_status === 'active') rows.push(r);
+        }
+        if (rows.length === 0) {
+          return jsonResponse(404, { error: 'No active checklist items found.' }, request);
+        }
+
+        if (body.action === 'update_unified_note') {
+          const note = cleanText(body.worker_note ?? '', 400);
+          for (const r of rows) {
+            await env.DB.prepare(
+              'UPDATE ground_checklist_items SET worker_note = ?, worker_note_by = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?',
+            )
+              .bind(note, note ? workerName : '', nowIso, r.id, invite.owner_user_id)
+              .run();
+            await env.DB.prepare('UPDATE ground_checklists SET updated_at = ? WHERE id = ?')
+              .bind(nowIso, r.checklist_id)
+              .run();
+          }
+          return jsonResponse(200, { ok: true }, request);
+        }
+
+        if (body.action === 'record_unified_delegated') {
+          const delegRows = rows.filter(r => Number(r.delegated_to_worker) === 1);
+          if (delegRows.length === 0) {
+            return jsonResponse(
+              403,
+              { error: 'Vero has not marked this product as delegated to casual workers.' },
+              request,
+            );
+          }
+          const amountSpent = Number(body.amount_spent);
+          if (!Number.isFinite(amountSpent) || amountSpent <= 0) {
+            return jsonResponse(400, { error: 'Enter a valid amount spent greater than 0.' }, request);
+          }
+          const totalDelegQty = delegRows.reduce((s, r) => s + (Number(r.qty) || 1), 0);
+          const qtyBoughtTotal =
+            Number(body.qty_bought) > 0 ? Number(body.qty_bought) : totalDelegQty;
+          let remQty = qtyBoughtTotal;
+          let remAmt = amountSpent;
+          for (let i = 0; i < delegRows.length; i++) {
+            const r = delegRows[i];
+            const share = (Number(r.qty) || 1) / (totalDelegQty || 1);
+            const isLast = i === delegRows.length - 1;
+            const allocQty = isLast ? Math.max(0, remQty) : Math.round(qtyBoughtTotal * share * 100) / 100;
+            const allocAmt = isLast ? Math.max(0, remAmt) : Math.round(amountSpent * share * 100) / 100;
+            remQty -= allocQty;
+            remAmt -= allocAmt;
+            await env.DB.prepare(
+              `UPDATE ground_checklist_items
+               SET delegated_amount_spent = ?,
+                   delegated_qty_bought = ?,
+                   delegated_bought_by = ?,
+                   delegated_bought_at = ?,
+                   updated_at = ?
+               WHERE id = ? AND owner_user_id = ?`,
+            )
+              .bind(allocAmt, allocQty, workerName, nowIso, nowIso, r.id, invite.owner_user_id)
+              .run();
+            await env.DB.prepare('UPDATE ground_checklists SET updated_at = ? WHERE id = ?')
+              .bind(nowIso, r.checklist_id)
+              .run();
+          }
+          return jsonResponse(200, { ok: true }, request);
+        }
+
+        if (body.action === 'mark_unified_loaded') {
+          const totalNeeded = rows.reduce((s, r) => s + (Number(r.qty) || 0), 0);
+          const totalAvailable = rows.reduce((s, r) => s + getAvailableBoughtQty(r), 0);
+          const requestedLoaded = Number(body.loaded_qty);
+          const targetLoaded = Number.isFinite(requestedLoaded) && requestedLoaded >= 0
+            ? Math.min(requestedLoaded, totalNeeded)
+            : totalNeeded;
+          if (targetLoaded > totalAvailable + 0.001) {
+            return jsonResponse(
+              409,
+              {
+                error: `Only ${totalAvailable} is marked bought so far. Wait for Vero to mark more bought or record delegated purchase first.`,
+              },
+              request,
+            );
+          }
+          let remaining = targetLoaded;
+          for (const r of rows) {
+            const avail = Math.min(Number(r.qty) || 0, getAvailableBoughtQty(r));
+            const alloc = Math.max(0, Math.min(remaining, avail));
+            remaining -= alloc;
+            const full = alloc >= (Number(r.qty) || 0) - 0.001 && alloc > 0;
+            await env.DB.prepare(
+              `UPDATE ground_checklist_items
+               SET loaded_qty = ?,
+                   loaded_by_worker = ?,
+                   loaded_by_name = ?,
+                   loaded_at = ?,
+                   updated_at = ?
+               WHERE id = ? AND owner_user_id = ?`,
+            )
+              .bind(
+                alloc,
+                full ? 1 : 0,
+                alloc > 0 ? workerName : '',
+                alloc > 0 ? nowIso : '',
+                nowIso,
+                r.id,
+                invite.owner_user_id,
+              )
+              .run();
+            await env.DB.prepare('UPDATE ground_checklists SET updated_at = ? WHERE id = ?')
+              .bind(nowIso, r.checklist_id)
+              .run();
+          }
+          return jsonResponse(200, { ok: true }, request);
+        }
+      }
+
+      const itemId = cleanText(body.item_id ?? '', 160, true);
       if (!itemId) {
         return jsonResponse(400, { error: 'A valid checklist item ID is required.' }, request);
       }
@@ -1588,7 +1727,19 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
         return jsonResponse(404, { error: 'Checklist item not found or already completed by Vero.' }, request);
       }
 
-      const nowIso = new Date().toISOString();
+      if (body.action === 'update_note') {
+        const note = cleanText(body.worker_note ?? '', 400);
+        await env.DB.prepare(
+          'UPDATE ground_checklist_items SET worker_note = ?, worker_note_by = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?',
+        )
+          .bind(note, note ? workerName : '', nowIso, itemId, invite.owner_user_id)
+          .run();
+        await env.DB.prepare('UPDATE ground_checklists SET updated_at = ? WHERE id = ?')
+          .bind(nowIso, itemRow.checklist_id)
+          .run();
+        const updated = await loadChecklistItemById(env, itemId, invite.owner_user_id);
+        return jsonResponse(200, { ok: true, item: sanitizeChecklistItem(updated) }, request);
+      }
 
       if (body.action === 'record_delegated_purchase') {
         if (Number(itemRow.delegated_to_worker) !== 1) {
@@ -1628,33 +1779,40 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
       }
 
       if (body.action === 'mark_loaded') {
-        const loaded = body.loaded !== false;
-        const isBought = Number(itemRow.bought_by_owner) === 1;
-        const isDelegatedBought =
-          Number(itemRow.delegated_to_worker) === 1 && Number(itemRow.delegated_amount_spent) > 0;
-        if (loaded && !isBought && !isDelegatedBought) {
+        const itemQty = Number(itemRow.qty) || 1;
+        const requestedQty = body.loaded_qty !== undefined
+          ? Number(body.loaded_qty)
+          : (body.loaded !== false ? itemQty : 0);
+        const loadedQty = Number.isFinite(requestedQty)
+          ? Math.max(0, Math.min(requestedQty, itemQty))
+          : 0;
+        const availBought = getAvailableBoughtQty(itemRow);
+        if (loadedQty > availBought + 0.001) {
           return jsonResponse(
             409,
             {
               error:
-                'Wait until Vero marks this item as bought, or record the delegated purchase amount first.',
+                'Wait until Vero marks this quantity as bought, or record the delegated purchase amount first.',
             },
             request,
           );
         }
+        const isFull = loadedQty >= itemQty - 0.001 && loadedQty > 0;
 
         await env.DB.prepare(
           `UPDATE ground_checklist_items
-           SET loaded_by_worker = ?,
+           SET loaded_qty = ?,
+               loaded_by_worker = ?,
                loaded_by_name = ?,
                loaded_at = ?,
                updated_at = ?
            WHERE id = ? AND owner_user_id = ?`,
         )
           .bind(
-            loaded ? 1 : 0,
-            loaded ? workerName : '',
-            loaded ? nowIso : '',
+            loadedQty,
+            isFull ? 1 : 0,
+            loadedQty > 0 ? workerName : '',
+            loadedQty > 0 ? nowIso : '',
             nowIso,
             itemId,
             invite.owner_user_id,
@@ -1976,7 +2134,105 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
   // --- Owner Ground Checklists API ---
   if (request.method === 'GET' && path === '/checklists') {
     const checklists = await loadChecklistsForOwner(env, userId, false);
-    return jsonResponse(200, { checklists }, request);
+    const unifiedProducts = buildUnifiedProducts(checklists);
+    return jsonResponse(200, { checklists, unified_products: unifiedProducts }, request);
+  }
+
+  if (request.method === 'POST' && path === '/checklists/unified/update') {
+    const parsed = await readBoundedJson(request, MAX_JSON_BODY_BYTES, 'Unified update payload too large.');
+    if (parsed.error) return parsed.error;
+    const body = parsed.data || {};
+    const rawIds = Array.isArray(body.item_ids) ? body.item_ids : [];
+    const itemIds = rawIds.map(x => cleanText(x ?? '', 160, true)).filter(Boolean);
+    if (itemIds.length === 0) {
+      return jsonResponse(400, { error: 'item_ids is required.' }, request);
+    }
+    const rows = [];
+    for (const id of itemIds) {
+      const r = await loadChecklistItemById(env, id, userId);
+      if (r) rows.push(r);
+    }
+    if (rows.length === 0) {
+      return jsonResponse(404, { error: 'Checklist items not found.' }, request);
+    }
+    const nowIso = new Date().toISOString();
+    const totalNeeded = rows.reduce((s, r) => s + (Number(r.qty) || 0), 0);
+
+    if (body.bought_qty !== undefined || typeof body.bought_by_owner === 'boolean') {
+      const targetBought = body.bought_qty !== undefined
+        ? Math.max(0, Math.min(Number(body.bought_qty) || 0, totalNeeded))
+        : (body.bought_by_owner ? totalNeeded : 0);
+      let rem = targetBought;
+      for (const r of rows) {
+        const q = Number(r.qty) || 0;
+        const alloc = Math.max(0, Math.min(rem, q));
+        rem -= alloc;
+        const full = alloc >= q - 0.001 && alloc > 0;
+        await env.DB.prepare(
+          'UPDATE ground_checklist_items SET bought_qty = ?, bought_by_owner = ?, bought_at = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?',
+        )
+          .bind(alloc, full ? 1 : 0, alloc > 0 ? nowIso : '', nowIso, r.id, userId)
+          .run();
+      }
+    }
+
+    if (body.loaded_qty !== undefined || typeof body.loaded_by_worker === 'boolean') {
+      const targetLoaded = body.loaded_qty !== undefined
+        ? Math.max(0, Math.min(Number(body.loaded_qty) || 0, totalNeeded))
+        : (body.loaded_by_worker ? totalNeeded : 0);
+      let rem = targetLoaded;
+      for (const r of rows) {
+        const q = Number(r.qty) || 0;
+        const alloc = Math.max(0, Math.min(rem, q));
+        rem -= alloc;
+        const full = alloc >= q - 0.001 && alloc > 0;
+        await env.DB.prepare(
+          'UPDATE ground_checklist_items SET loaded_qty = ?, loaded_by_worker = ?, loaded_by_name = ?, loaded_at = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?',
+        )
+          .bind(alloc, full ? 1 : 0, alloc > 0 ? 'Vero (Owner)' : '', alloc > 0 ? nowIso : '', nowIso, r.id, userId)
+          .run();
+      }
+    }
+
+    if (typeof body.delegated_to_worker === 'boolean') {
+      for (const r of rows) {
+        await env.DB.prepare(
+          'UPDATE ground_checklist_items SET delegated_to_worker = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?',
+        )
+          .bind(body.delegated_to_worker ? 1 : 0, nowIso, r.id, userId)
+          .run();
+      }
+    }
+
+    if (body.bought_location !== undefined) {
+      const loc = cleanText(body.bought_location ?? '', 160);
+      for (const r of rows) {
+        await env.DB.prepare(
+          'UPDATE ground_checklist_items SET bought_location = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?',
+        )
+          .bind(loc, nowIso, r.id, userId)
+          .run();
+      }
+    }
+
+    if (body.owner_note !== undefined) {
+      const note = cleanText(body.owner_note ?? '', 400);
+      for (const r of rows) {
+        await env.DB.prepare(
+          'UPDATE ground_checklist_items SET owner_note = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?',
+        )
+          .bind(note, nowIso, r.id, userId)
+          .run();
+      }
+    }
+
+    const touchedChecklists = [...new Set(rows.map(r => r.checklist_id))];
+    for (const cid of touchedChecklists) {
+      await env.DB.prepare('UPDATE ground_checklists SET updated_at = ? WHERE id = ?')
+        .bind(nowIso, cid)
+        .run();
+    }
+    return jsonResponse(200, { ok: true }, request);
   }
 
   if (request.method === 'POST' && path === '/checklists/sync') {
@@ -2043,10 +2299,11 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
       await env.DB.prepare(
         `INSERT INTO ground_checklist_items (
            id, checklist_id, owner_user_id, sort_order, item_name, qty, unit,
-           bought_by_owner, bought_at, delegated_to_worker, delegated_budget,
+           bought_by_owner, bought_qty, bought_location, bought_at, delegated_to_worker, delegated_budget,
            delegated_amount_spent, delegated_qty_bought, delegated_bought_by, delegated_bought_at,
-           applied_to_invoice_cost, loaded_by_worker, loaded_by_name, loaded_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           applied_to_invoice_cost, loaded_by_worker, loaded_qty, loaded_by_name, loaded_at,
+           owner_note, worker_note, worker_note_by, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
           itemId,
@@ -2057,6 +2314,8 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
           qty,
           unit,
           prev ? Number(prev.bought_by_owner) : 0,
+          prev ? Number(prev.bought_qty ?? (Number(prev.bought_by_owner) === 1 ? qty : 0)) : 0,
+          prev ? String(prev.bought_location || '') : '',
           prev ? String(prev.bought_at || '') : '',
           prev ? Number(prev.delegated_to_worker) : 0,
           prev ? Number(prev.delegated_budget || 0) : 0,
@@ -2066,8 +2325,12 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
           prev ? String(prev.delegated_bought_at || '') : '',
           prev ? Number(prev.applied_to_invoice_cost || 0) : 0,
           prev ? Number(prev.loaded_by_worker || 0) : 0,
+          prev ? Number(prev.loaded_qty ?? (Number(prev.loaded_by_worker) === 1 ? qty : 0)) : 0,
           prev ? String(prev.loaded_by_name || '') : '',
           prev ? String(prev.loaded_at || '') : '',
+          prev ? String(prev.owner_note || '') : '',
+          prev ? String(prev.worker_note || '') : '',
+          prev ? String(prev.worker_note_by || '') : '',
           nowIso,
         )
         .run();
@@ -2130,9 +2393,19 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
       const sets = ['updated_at = ?'];
       const vals = [nowIso];
 
-      if (typeof body.bought_by_owner === 'boolean') {
-        sets.push('bought_by_owner = ?', 'bought_at = ?');
-        vals.push(body.bought_by_owner ? 1 : 0, body.bought_by_owner ? nowIso : '');
+      const existingQty = Number(existing.qty) || 1;
+      if (body.bought_qty !== undefined) {
+        const bq = Math.max(0, Math.min(Number(body.bought_qty) || 0, existingQty));
+        const full = bq >= existingQty - 0.001 && bq > 0;
+        sets.push('bought_qty = ?', 'bought_by_owner = ?', 'bought_at = ?');
+        vals.push(bq, full ? 1 : 0, bq > 0 ? nowIso : '');
+      } else if (typeof body.bought_by_owner === 'boolean') {
+        sets.push('bought_by_owner = ?', 'bought_qty = ?', 'bought_at = ?');
+        vals.push(
+          body.bought_by_owner ? 1 : 0,
+          body.bought_by_owner ? existingQty : 0,
+          body.bought_by_owner ? nowIso : '',
+        );
       }
       if (typeof body.delegated_to_worker === 'boolean') {
         sets.push('delegated_to_worker = ?');
@@ -2147,13 +2420,27 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
         sets.push('applied_to_invoice_cost = ?');
         vals.push(body.applied_to_invoice_cost ? 1 : 0);
       }
-      if (typeof body.loaded_by_worker === 'boolean') {
-        sets.push('loaded_by_worker = ?', 'loaded_by_name = ?', 'loaded_at = ?');
+      if (body.loaded_qty !== undefined) {
+        const lq = Math.max(0, Math.min(Number(body.loaded_qty) || 0, existingQty));
+        const full = lq >= existingQty - 0.001 && lq > 0;
+        sets.push('loaded_qty = ?', 'loaded_by_worker = ?', 'loaded_by_name = ?', 'loaded_at = ?');
+        vals.push(lq, full ? 1 : 0, lq > 0 ? 'Vero (Owner)' : '', lq > 0 ? nowIso : '');
+      } else if (typeof body.loaded_by_worker === 'boolean') {
+        sets.push('loaded_by_worker = ?', 'loaded_qty = ?', 'loaded_by_name = ?', 'loaded_at = ?');
         vals.push(
           body.loaded_by_worker ? 1 : 0,
+          body.loaded_by_worker ? existingQty : 0,
           body.loaded_by_worker ? 'Vero (Owner)' : '',
           body.loaded_by_worker ? nowIso : '',
         );
+      }
+      if (body.bought_location !== undefined) {
+        sets.push('bought_location = ?');
+        vals.push(cleanText(body.bought_location ?? '', 160));
+      }
+      if (body.owner_note !== undefined) {
+        sets.push('owner_note = ?');
+        vals.push(cleanText(body.owner_note ?? '', 400));
       }
 
       vals.push(itemId, userId);
@@ -2196,15 +2483,37 @@ async function resolveWorkerInvite(env, token) {
   return { ok: true, invite };
 }
 
+function getAvailableBoughtQty(r) {
+  const qty = Number(r.qty ?? 1);
+  const ownerBought =
+    Number(r.bought_qty ?? 0) > 0
+      ? Number(r.bought_qty)
+      : (Number(r.bought_by_owner) === 1 ? qty : 0);
+  const workerBought =
+    Number(r.delegated_to_worker) === 1 && Number(r.delegated_amount_spent) > 0
+      ? (Number(r.delegated_qty_bought) > 0 ? Number(r.delegated_qty_bought) : qty)
+      : 0;
+  return Math.min(qty, ownerBought + workerBought);
+}
+
 function rowToChecklistItemDto(r) {
+  const qty = Number(r.qty ?? 1);
+  const boughtByOwner = Number(r.bought_by_owner) === 1;
+  const rawBoughtQty = Number(r.bought_qty ?? 0);
+  const boughtQty = rawBoughtQty > 0 ? rawBoughtQty : (boughtByOwner ? qty : 0);
+  const loadedByWorker = Number(r.loaded_by_worker) === 1;
+  const rawLoadedQty = Number(r.loaded_qty ?? 0);
+  const loadedQty = rawLoadedQty > 0 ? rawLoadedQty : (loadedByWorker ? qty : 0);
   return {
     id: r.id,
     checklist_id: r.checklist_id,
     sort_order: Number(r.sort_order ?? 0),
     item_name: r.item_name,
-    qty: Number(r.qty ?? 1),
+    qty,
     unit: r.unit || 'kgs',
-    bought_by_owner: Number(r.bought_by_owner) === 1,
+    bought_by_owner: boughtByOwner,
+    bought_qty: boughtQty,
+    bought_location: r.bought_location || '',
     bought_at: r.bought_at || '',
     delegated_to_worker: Number(r.delegated_to_worker) === 1,
     delegated_budget: Number(r.delegated_budget ?? 0),
@@ -2213,11 +2522,89 @@ function rowToChecklistItemDto(r) {
     delegated_bought_by: r.delegated_bought_by || '',
     delegated_bought_at: r.delegated_bought_at || '',
     applied_to_invoice_cost: Number(r.applied_to_invoice_cost) === 1,
-    loaded_by_worker: Number(r.loaded_by_worker) === 1,
+    loaded_by_worker: loadedByWorker,
+    loaded_qty: loadedQty,
     loaded_by_name: r.loaded_by_name || '',
     loaded_at: r.loaded_at || '',
+    owner_note: r.owner_note || '',
+    worker_note: r.worker_note || '',
+    worker_note_by: r.worker_note_by || '',
     updated_at: r.updated_at || '',
   };
+}
+
+function buildUnifiedProducts(checklists) {
+  const groups = new Map();
+  for (const c of checklists) {
+    for (const it of c.items || []) {
+      const normName = String(it.item_name || '').trim().toLowerCase();
+      const normUnit = String(it.unit || 'kgs').trim().toLowerCase();
+      const key = `${normName}::${normUnit}`;
+      let g = groups.get(key);
+      if (!g) {
+        g = {
+          key,
+          item_name: it.item_name,
+          unit: it.unit || 'kgs',
+          total_qty: 0,
+          bought_qty: 0,
+          delegated_qty_bought: 0,
+          delegated_amount_spent: 0,
+          loaded_qty: 0,
+          delegated_to_worker: false,
+          bought_location: '',
+          owner_note: '',
+          worker_note: '',
+          worker_note_by: '',
+          item_ids: [],
+          breakdown: [],
+        };
+        groups.set(key, g);
+      }
+      const q = Number(it.qty ?? 1);
+      g.total_qty += q;
+      g.bought_qty += Number(it.bought_qty ?? (it.bought_by_owner ? q : 0));
+      if (it.delegated_to_worker) {
+        g.delegated_to_worker = true;
+        if (Number(it.delegated_amount_spent ?? 0) > 0) {
+          g.delegated_amount_spent += Number(it.delegated_amount_spent ?? 0);
+          g.delegated_qty_bought += Number(it.delegated_qty_bought ?? q);
+        }
+      }
+      g.loaded_qty += Number(it.loaded_qty ?? (it.loaded_by_worker ? q : 0));
+      if (!g.bought_location && it.bought_location) g.bought_location = it.bought_location;
+      if (!g.owner_note && it.owner_note) g.owner_note = it.owner_note;
+      if (!g.worker_note && it.worker_note) {
+        g.worker_note = it.worker_note;
+        g.worker_note_by = it.worker_note_by || '';
+      }
+      g.item_ids.push(it.id);
+      g.breakdown.push({
+        item_id: it.id,
+        checklist_id: c.id,
+        invoice_id: c.invoice_id,
+        invoice_number: c.invoice_number,
+        restaurant_name: c.restaurant_name,
+        qty: q,
+        bought_qty: Number(it.bought_qty ?? 0),
+        loaded_qty: Number(it.loaded_qty ?? 0),
+        delegated_to_worker: Boolean(it.delegated_to_worker),
+      });
+    }
+  }
+  return Array.from(groups.values()).map(g => {
+    const availBought = Math.min(g.total_qty, g.bought_qty + g.delegated_qty_bought);
+    const remainingToBuy = Math.max(0, g.total_qty - availBought);
+    const remainingToLoad = Math.max(0, g.total_qty - g.loaded_qty);
+    const loadedPercent =
+      g.total_qty > 0 ? Math.min(100, Math.round((g.loaded_qty / g.total_qty) * 100)) : 0;
+    return {
+      ...g,
+      remaining_to_buy: remainingToBuy,
+      remaining_to_load: remainingToLoad,
+      loaded_percent: loadedPercent,
+    };
+  });
 }
 
 function sanitizeChecklistItem(r) {

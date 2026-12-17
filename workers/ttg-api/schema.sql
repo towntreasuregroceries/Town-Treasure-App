@@ -142,6 +142,8 @@ CREATE TABLE IF NOT EXISTS ground_checklist_items (
   qty REAL NOT NULL DEFAULT 1,
   unit TEXT NOT NULL DEFAULT 'kgs',
   bought_by_owner INTEGER NOT NULL DEFAULT 0,
+  bought_qty REAL NOT NULL DEFAULT 0,
+  bought_location TEXT NOT NULL DEFAULT '',
   bought_at TEXT NOT NULL DEFAULT '',
   delegated_to_worker INTEGER NOT NULL DEFAULT 0,
   delegated_budget REAL NOT NULL DEFAULT 0,
@@ -151,8 +153,12 @@ CREATE TABLE IF NOT EXISTS ground_checklist_items (
   delegated_bought_at TEXT NOT NULL DEFAULT '',
   applied_to_invoice_cost INTEGER NOT NULL DEFAULT 0,
   loaded_by_worker INTEGER NOT NULL DEFAULT 0,
+  loaded_qty REAL NOT NULL DEFAULT 0,
   loaded_by_name TEXT NOT NULL DEFAULT '',
   loaded_at TEXT NOT NULL DEFAULT '',
+  owner_note TEXT NOT NULL DEFAULT '',
+  worker_note TEXT NOT NULL DEFAULT '',
+  worker_note_by TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ground_checklist_items_list ON ground_checklist_items(checklist_id, sort_order ASC);

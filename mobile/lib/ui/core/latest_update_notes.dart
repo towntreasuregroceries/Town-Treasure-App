@@ -14,18 +14,18 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u19';
+  static const String updateId = '1.2.19-u20';
 
-  static const String versionLabel = 'v1.2.19 · Update #19';
+  static const String versionLabel = 'v1.2.19 · Update #20';
   static const String releaseDate = '17 Dec 2026';
   static const String headline =
-      'Direct KRA QR Decoding + Ground Checklist Monitor';
+      'Unified Product Checklists, Partial Loading, Notes & Pickup Spots';
 
   static const List<String> highlights = [
-    'DIRECT KRA QR DECODING: Reads the embedded QR code directly from KRA eTIMS PDFs and screenshots to extract the exact Receipt Signature with zero OCR character guessing.',
-    'GROUND CHECKLISTS MONITOR: Tap the truck icon on the Invoices screen to monitor all active casual worker checklists, progress, and generate Worker Tokens in 1 tap.',
-    'FIXED INVOICE CHECKLIST BUTTON: Opening a Ground Checklist directly from any invoice now loads immediately.',
-    'SCAN KRA PORTAL SCREENSHOT OR PDF: Import your eTIMS receipt screenshot or downloaded KRA PDF directly inside the eTIMS form—no copy-paste needed.',
+    'UNIFIED PRODUCT CHECKLISTS: Combines identical items across multiple invoices into one procurement target with exact restaurant split (e.g. 100 kgs = Artcaffe 50 + Java 30 + Thrive 20).',
+    'PARTIAL QUANTITIES & % AT LOADING DOCK: Track how much is bought vs remaining, and how much is already at the loading dock.',
+    'PICKUP LOCATION & TWO-WAY NOTES: Vero can tag where she bought each product (e.g. Wakulima, Marikiti), and both Vero and workers can leave notes.',
+    'SEAMLESS PER-BUTTON SPINNERS: Only the tapped button animates—no full-screen loading flicker.',
   ];
 
   static Future<bool> hasUnseenUpdate(LocalStorageService storage) async {

@@ -9,8 +9,20 @@ import '../../core/theme/app_theme.dart';
 import '../../core/user_friendly_error.dart';
 import 'invoices_view_model.dart';
 
-/// Owner-side sheet for managing the on-ground procurement & loading checklist
-/// derived from [invoice] and synced live with the Casual Workers app.
+Widget _inlineBtnIcon(bool busy, Widget normalIcon) {
+  if (!busy) return normalIcon;
+  return const SizedBox(
+    width: 14,
+    height: 14,
+    child: CircularProgressIndicator(strokeWidth: 2),
+  );
+}
+
+String _fmtQty(double v) =>
+    v % 1 == 0 ? v.toInt().toString() : v.toStringAsFixed(1);
+
+/// Owner-side sheet for managing a single invoice's procurement & loading
+/// checklist with partial quantities, two-way notes, and per-button spinners.
 class GroundChecklistSheet extends StatefulWidget {
   const GroundChecklistSheet({
     super.key,
@@ -54,8 +66,8 @@ class GroundChecklistSheet extends StatefulWidget {
 
 class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
   GroundChecklist? _checklist;
-  bool _loading = true;
-  bool _busy = false;
+  bool _initialLoading = true;
+  final Set<String> _pendingKeys = <String>{};
   String? _error;
 
   @override
@@ -64,88 +76,201 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
     _loadOrSync();
   }
 
-  Future<void> _loadOrSync() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _loadOrSync({String? actionKey}) async {
+    if (actionKey != null) {
+      setState(() => _pendingKeys.add(actionKey));
+    } else if (_checklist == null) {
+      setState(() {
+        _initialLoading = true;
+        _error = null;
+      });
+    }
     try {
       final list = await widget.service.syncInvoiceChecklist(widget.invoice);
       if (!mounted) return;
       setState(() {
         _checklist = list;
-        _loading = false;
+        _initialLoading = false;
+        _error = null;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _loading = false;
-        _error = UserFriendlyError.format(
-          e,
-          fallback: 'Could not load ground checklist right now.',
-        );
+        _initialLoading = false;
+        if (_checklist == null) {
+          _error = UserFriendlyError.format(
+            e,
+            fallback: 'Could not load ground checklist right now.',
+          );
+        }
       });
+      if (_checklist != null) {
+        _showSnack(UserFriendlyError.format(e, fallback: 'Refresh failed.'));
+      }
+    } finally {
+      if (mounted && actionKey != null) {
+        setState(() => _pendingKeys.remove(actionKey));
+      }
     }
   }
 
-  Future<void> _toggleBought(GroundChecklistItem item, bool value) async {
-    if (_busy) return;
-    setState(() => _busy = true);
+  Future<void> _runItemAction(String key, Future<void> Function() task) async {
+    if (_pendingKeys.contains(key)) return;
+    setState(() => _pendingKeys.add(key));
     try {
-      await widget.service.updateOwnerItemState(
-        checklistId: item.checklistId,
-        itemId: item.id,
-        boughtByOwner: value,
-      );
+      await task();
       await _loadOrSync();
     } catch (e) {
       _showSnack(UserFriendlyError.format(e, fallback: 'Update failed.'));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _pendingKeys.remove(key));
     }
   }
 
-  Future<void> _toggleDelegated(GroundChecklistItem item, bool value) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await widget.service.updateOwnerItemState(
+  Future<void> _editPartialBought(GroundChecklistItem item) async {
+    final ctrl = TextEditingController(
+      text: _fmtQty(item.boughtQty > 0 ? item.boughtQty : item.qty),
+    );
+    final val = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Bought Qty · ${item.itemName}'),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: 'Bought so far (out of ${_fmtQty(item.qty)} ${item.unit})',
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(ctx, double.tryParse(ctrl.text.trim())),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (val == null || val < 0) return;
+    await _runItemAction(
+      'bqty:${item.id}',
+      () => widget.service.updateOwnerItemState(
         checklistId: item.checklistId,
         itemId: item.id,
-        delegatedToWorker: value,
-      );
-      await _loadOrSync();
-    } catch (e) {
-      _showSnack(UserFriendlyError.format(e, fallback: 'Update failed.'));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+        boughtQty: val,
+      ),
+    );
   }
 
-  Future<void> _applyDelegatedCost(GroundChecklistItem item) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final outcome = await widget.viewModel.applyDelegatedPurchaseToInvoice(
-        invoiceId: widget.invoice.id,
-        item: item,
-      );
-      _showSnack(outcome.message);
-      await _loadOrSync();
-    } catch (e) {
-      _showSnack(UserFriendlyError.format(e, fallback: 'Could not apply cost.'));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  Future<void> _editOwnerLocation(GroundChecklistItem item) async {
+    final ctrl = TextEditingController(text: item.boughtLocation);
+    const presets = ['Wakulima', 'Marikiti', 'City Park', 'Kangemi', 'Gikomba'];
+    final loc = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Where Bought · ${item.itemName}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: presets
+                  .map(
+                    (p) => ActionChip(
+                      label: Text(p, style: const TextStyle(fontSize: 12)),
+                      onPressed: () => ctrl.text = p,
+                    ),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'Stall / Market / Supplier',
+                hintText: 'e.g. Wakulima Stall 14',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save Location'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (loc == null) return;
+    await _runItemAction(
+      'loc:${item.id}',
+      () => widget.service.updateOwnerItemState(
+        checklistId: item.checklistId,
+        itemId: item.id,
+        boughtLocation: loc,
+      ),
+    );
+  }
+
+  Future<void> _editOwnerNote(GroundChecklistItem item) async {
+    final ctrl = TextEditingController(text: item.ownerNote);
+    final note = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Vero Note · ${item.itemName}'),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            hintText: 'e.g. 30 kgs at loading bay, balance coming at 4pm',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save Note'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (note == null) return;
+    await _runItemAction(
+      'note:${item.id}',
+      () => widget.service.updateOwnerItemState(
+        checklistId: item.checklistId,
+        itemId: item.id,
+        ownerNote: note,
+      ),
+    );
   }
 
   Future<void> _shareWorkerInvite() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
+    await _runItemAction('invite', () async {
       final invite = await widget.service.createWorkerInvite();
       if (!mounted) return;
-      final link = 'ttgworker://join?token=${Uri.encodeComponent(invite.token)}';
+      final link =
+          'ttgworker://join?token=${Uri.encodeComponent(invite.token)}';
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -155,7 +280,7 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Share this token with your casual workers so they can sign in to the Town Treasure Ground app (valid 30 days, hides all sell prices):',
+                'Share this token with casual workers so they can sign in to Town Treasure Ground (valid 30 days):',
                 style: TextStyle(fontSize: 13),
               ),
               const SizedBox(height: 10),
@@ -191,22 +316,18 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
           ],
         ),
       );
-    } catch (e) {
-      _showSnack(UserFriendlyError.format(e, fallback: 'Could not create worker invite.'));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    });
   }
 
   Future<void> _confirmComplete() async {
     final checklist = _checklist;
-    if (checklist == null || _busy) return;
+    if (checklist == null || _pendingKeys.contains('complete')) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Confirm Checklist Done?'),
         content: Text(
-          'This will clear ${checklist.invoiceNumber} (${checklist.restaurantName}) from all casual workers\' phones. Only confirm once all items are bought, loaded, and verified.',
+          'This will clear ${checklist.invoiceNumber} (${checklist.restaurantName}) from all casual workers\' phones.',
         ),
         actions: [
           TextButton(
@@ -222,16 +343,18 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
       ),
     );
     if (confirmed != true) return;
-    setState(() => _busy = true);
+    setState(() => _pendingKeys.add('complete'));
     try {
       await widget.service.confirmChecklistDone(checklist.id);
       if (!mounted) return;
       Navigator.pop(context);
       _showSnack('Checklist ${checklist.invoiceNumber} confirmed & cleared.');
     } catch (e) {
-      _showSnack(UserFriendlyError.format(e, fallback: 'Could not complete checklist.'));
+      _showSnack(
+        UserFriendlyError.format(e, fallback: 'Could not complete checklist.'),
+      );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _pendingKeys.remove('complete'));
     }
   }
 
@@ -274,13 +397,21 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
                 ),
                 IconButton(
                   tooltip: 'Invite Casual Workers',
-                  onPressed: _busy ? null : _shareWorkerInvite,
-                  icon: const Icon(Icons.group_add_outlined, color: AppTheme.forestGreen),
+                  onPressed: _pendingKeys.contains('invite') ? null : _shareWorkerInvite,
+                  icon: _inlineBtnIcon(
+                    _pendingKeys.contains('invite'),
+                    const Icon(Icons.group_add_outlined, color: AppTheme.forestGreen),
+                  ),
                 ),
                 IconButton(
                   tooltip: 'Refresh',
-                  onPressed: _loading || _busy ? null : _loadOrSync,
-                  icon: const Icon(Icons.refresh),
+                  onPressed: _pendingKeys.contains('refresh')
+                      ? null
+                      : () => _loadOrSync(actionKey: 'refresh'),
+                  icon: _inlineBtnIcon(
+                    _pendingKeys.contains('refresh'),
+                    const Icon(Icons.refresh),
+                  ),
                 ),
               ],
             ),
@@ -309,7 +440,7 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
               const SizedBox(height: 10),
             ],
             Expanded(
-              child: _loading
+              child: _initialLoading
                   ? const Center(child: CircularProgressIndicator())
                   : _error != null
                       ? Center(
@@ -319,7 +450,7 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
                               Text(_error!, textAlign: TextAlign.center),
                               const SizedBox(height: 10),
                               OutlinedButton(
-                                onPressed: _loadOrSync,
+                                onPressed: () => _loadOrSync(actionKey: 'refresh'),
                                 child: const Text('Retry'),
                               ),
                             ],
@@ -330,6 +461,10 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
                           separatorBuilder: (_, _) => const SizedBox(height: 8),
                           itemBuilder: (_, idx) {
                             final item = checklist!.items[idx];
+                            final bKey = 'bought:${item.id}';
+                            final dKey = 'deleg:${item.id}';
+                            final nKey = 'note:${item.id}';
+                            final cKey = 'cost:${item.id}';
                             return Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
@@ -348,7 +483,7 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
                                     children: [
                                       Expanded(
                                         child: Text(
-                                          '${item.itemName} (${item.qty % 1 == 0 ? item.qty.toInt() : item.qty} ${item.unit})',
+                                          '${item.itemName} (${_fmtQty(item.qty)} ${item.unit})',
                                           style: const TextStyle(
                                             fontWeight: FontWeight.w700,
                                             fontSize: 14,
@@ -361,19 +496,19 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
                                           vertical: 3,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: item.loadedByWorker
+                                          color: item.loadedPercent == 100
                                               ? AppTheme.successSurface
                                               : AppTheme.slateInk.withValues(alpha: 0.06),
                                           borderRadius: BorderRadius.circular(8),
                                         ),
                                         child: Text(
-                                          item.loadedByWorker
-                                              ? 'Loaded (${item.loadedByName})'
-                                              : 'Not Loaded',
+                                          item.effectiveLoadedQty > 0
+                                              ? '${item.loadedPercent}% Loaded (${_fmtQty(item.effectiveLoadedQty)}/${_fmtQty(item.qty)})'
+                                              : '0% Loaded',
                                           style: TextStyle(
                                             fontSize: 11,
                                             fontWeight: FontWeight.w700,
-                                            color: item.loadedByWorker
+                                            color: item.loadedPercent == 100
                                                 ? AppTheme.forestGreen
                                                 : AppTheme.slateMuted,
                                           ),
@@ -382,33 +517,123 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
                                     ],
                                   ),
                                   const SizedBox(height: 6),
+                                  LinearProgressIndicator(
+                                    value: item.qty > 0
+                                        ? item.effectiveLoadedQty / item.qty
+                                        : 0,
+                                    minHeight: 5,
+                                    borderRadius: BorderRadius.circular(4),
+                                    color: AppTheme.forestGreen,
+                                    backgroundColor: AppTheme.borderSubtle,
+                                  ),
+                                  const SizedBox(height: 8),
                                   Wrap(
                                     spacing: 8,
                                     runSpacing: 4,
                                     children: [
                                       FilterChip(
-                                        label: const Text('Bought by Vero'),
+                                        avatar: _pendingKeys.contains(bKey)
+                                            ? _inlineBtnIcon(true, const SizedBox())
+                                            : null,
+                                        label: Text(
+                                          item.effectiveBoughtQty > 0 &&
+                                                  item.effectiveBoughtQty < item.qty
+                                              ? 'Bought ${_fmtQty(item.effectiveBoughtQty)}/${_fmtQty(item.qty)}'
+                                              : 'Bought by Vero',
+                                        ),
                                         selected: item.boughtByOwner,
-                                        onSelected: _busy
+                                        onSelected: _pendingKeys.contains(bKey)
                                             ? null
-                                            : (v) => _toggleBought(item, v),
+                                            : (v) => _runItemAction(
+                                                  bKey,
+                                                  () => widget.service.updateOwnerItemState(
+                                                    checklistId: item.checklistId,
+                                                    itemId: item.id,
+                                                    boughtByOwner: v,
+                                                  ),
+                                                ),
+                                      ),
+                                      ActionChip(
+                                        avatar: _inlineBtnIcon(
+                                          _pendingKeys.contains('bqty:${item.id}'),
+                                          const Icon(Icons.edit_outlined, size: 15),
+                                        ),
+                                        label: const Text('Partial Qty'),
+                                        onPressed: () => _editPartialBought(item),
                                       ),
                                       FilterChip(
+                                        avatar: _pendingKeys.contains(dKey)
+                                            ? _inlineBtnIcon(true, const SizedBox())
+                                            : null,
                                         label: const Text('Delegate to Casual'),
                                         selected: item.delegatedToWorker,
-                                        onSelected: _busy
+                                        onSelected: _pendingKeys.contains(dKey)
                                             ? null
-                                            : (v) => _toggleDelegated(item, v),
+                                            : (v) => _runItemAction(
+                                                  dKey,
+                                                  () => widget.service.updateOwnerItemState(
+                                                    checklistId: item.checklistId,
+                                                    itemId: item.id,
+                                                    delegatedToWorker: v,
+                                                  ),
+                                                ),
+                                      ),
+                                      ActionChip(
+                                        avatar: _inlineBtnIcon(
+                                          _pendingKeys.contains('loc:${item.id}'),
+                                          const Icon(Icons.location_on_outlined, size: 15),
+                                        ),
+                                        label: Text(
+                                          item.boughtLocation.isNotEmpty
+                                              ? item.boughtLocation
+                                              : 'Pickup Spot',
+                                        ),
+                                        onPressed: () => _editOwnerLocation(item),
+                                      ),
+                                      ActionChip(
+                                        avatar: _inlineBtnIcon(
+                                          _pendingKeys.contains(nKey),
+                                          const Icon(Icons.comment_outlined, size: 15),
+                                        ),
+                                        label: Text(
+                                          item.ownerNote.isNotEmpty
+                                              ? 'Edit Note'
+                                              : 'Add Note',
+                                        ),
+                                        onPressed: () => _editOwnerNote(item),
                                       ),
                                     ],
                                   ),
+                                  if (item.ownerNote.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 6),
+                                      child: Text(
+                                        'Vero note: ${item.ownerNote}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: AppTheme.slateInk,
+                                        ),
+                                      ),
+                                    ),
+                                  if (item.workerNote.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Text(
+                                        '${item.workerNoteBy.isNotEmpty ? item.workerNoteBy : 'Worker'} note: ${item.workerNote}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: AppTheme.info,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
                                   if (item.hasDelegatedPurchase) ...[
                                     const SizedBox(height: 6),
                                     Row(
                                       children: [
                                         Expanded(
                                           child: Text(
-                                            'Bought by ${item.delegatedBoughtBy}: KSh ${item.delegatedAmountSpent.toStringAsFixed(0)} (${item.delegatedQtyBought} ${item.unit})',
+                                            'Bought by ${item.delegatedBoughtBy}: KSh ${item.delegatedAmountSpent.toStringAsFixed(0)} (${_fmtQty(item.delegatedQtyBought)} ${item.unit})',
                                             style: const TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.w600,
@@ -417,11 +642,22 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
                                           ),
                                         ),
                                         if (!item.appliedToInvoiceCost)
-                                          TextButton(
-                                            onPressed: _busy
+                                          TextButton.icon(
+                                            onPressed: _pendingKeys.contains(cKey)
                                                 ? null
-                                                : () => _applyDelegatedCost(item),
-                                            child: const Text('Apply to Cost'),
+                                                : () => _runItemAction(cKey, () async {
+                                                      final outcome = await widget.viewModel
+                                                          .applyDelegatedPurchaseToInvoice(
+                                                        invoiceId: widget.invoice.id,
+                                                        item: item,
+                                                      );
+                                                      _showSnack(outcome.message);
+                                                    }),
+                                            icon: _inlineBtnIcon(
+                                              _pendingKeys.contains(cKey),
+                                              const Icon(Icons.price_check, size: 16),
+                                            ),
+                                            label: const Text('Apply to Cost'),
                                           )
                                         else
                                           const Text(
@@ -446,12 +682,17 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  onPressed: _busy ? null : _confirmComplete,
+                  onPressed: _pendingKeys.contains('complete')
+                      ? null
+                      : _confirmComplete,
                   style: FilledButton.styleFrom(
                     backgroundColor: AppTheme.forestGreen,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
-                  icon: const Icon(Icons.verified_outlined),
+                  icon: _inlineBtnIcon(
+                    _pendingKeys.contains('complete'),
+                    const Icon(Icons.verified_outlined),
+                  ),
                   label: const Text('Confirm Done & Clear from Worker App'),
                 ),
               ),
@@ -463,8 +704,9 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
   }
 }
 
-/// Owner monitor sheet showing all active Ground Checklists, live progress,
-/// and 1-tap Casual Worker invite token generation from the Invoices screen.
+/// Owner monitor sheet showing BOTH **Unified Products** (consolidated across
+/// all active invoices with split math) and **By Invoice** progress, with
+/// per-button spinners so the UI stays seamless.
 class GroundChecklistMonitorSheet extends StatefulWidget {
   const GroundChecklistMonitorSheet({
     super.key,
@@ -491,7 +733,7 @@ class GroundChecklistMonitorSheet extends StatefulWidget {
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (_) => FractionallySizedBox(
-        heightFactor: 0.88,
+        heightFactor: 0.9,
         child: GroundChecklistMonitorSheet(
           vault: vault,
           viewModel: viewModel,
@@ -509,8 +751,10 @@ class GroundChecklistMonitorSheet extends StatefulWidget {
 class _GroundChecklistMonitorSheetState
     extends State<GroundChecklistMonitorSheet> {
   List<GroundChecklist> _lists = const [];
-  bool _loading = true;
-  bool _busy = false;
+  List<UnifiedProductChecklist> _unified = const [];
+  bool _initialLoading = true;
+  bool _showUnified = true;
+  final Set<String> _pendingKeys = <String>{};
   String? _error;
 
   @override
@@ -519,37 +763,203 @@ class _GroundChecklistMonitorSheetState
     _load();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({String? actionKey}) async {
+    if (actionKey != null) {
+      setState(() => _pendingKeys.add(actionKey));
+    } else if (_lists.isEmpty && _unified.isEmpty) {
+      setState(() {
+        _initialLoading = true;
+        _error = null;
+      });
+    }
     try {
-      final rows = await widget.service.listOwnerChecklists();
+      final board = await widget.service.listOwnerBoard();
       if (!mounted) return;
       setState(() {
-        _lists = rows;
-        _loading = false;
+        _lists = board.checklists;
+        _unified = board.unified;
+        _initialLoading = false;
+        _error = null;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _loading = false;
-        _error = UserFriendlyError.format(
-          e,
-          fallback: 'Could not load active ground checklists.',
-        );
+        _initialLoading = false;
+        if (_lists.isEmpty && _unified.isEmpty) {
+          _error = UserFriendlyError.format(
+            e,
+            fallback: 'Could not load active ground checklists.',
+          );
+        }
       });
+    } finally {
+      if (mounted && actionKey != null) {
+        setState(() => _pendingKeys.remove(actionKey));
+      }
     }
   }
 
-  Future<void> _createWorkerInvite() async {
-    if (_busy) return;
-    setState(() => _busy = true);
+  Future<void> _runUnifiedAction(
+    String key,
+    Future<void> Function() task,
+  ) async {
+    if (_pendingKeys.contains(key)) return;
+    setState(() => _pendingKeys.add(key));
     try {
+      await task();
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(UserFriendlyError.format(e, fallback: 'Update failed.'))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _pendingKeys.remove(key));
+    }
+  }
+
+  Future<void> _editUnifiedBoughtQty(UnifiedProductChecklist p) async {
+    final ctrl = TextEditingController(
+      text: _fmtQty(p.boughtQty > 0 ? p.boughtQty : p.totalQty),
+    );
+    final val = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Bought Qty · ${p.itemName}'),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: 'Bought so far (out of ${_fmtQty(p.totalQty)} ${p.unit})',
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(ctx, double.tryParse(ctrl.text.trim())),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (val == null || val < 0) return;
+    await _runUnifiedAction(
+      'ubqty:${p.key}',
+      () => widget.service.updateOwnerUnifiedProduct(
+        itemIds: p.itemIds,
+        boughtQty: val,
+      ),
+    );
+  }
+
+  Future<void> _editUnifiedLocation(UnifiedProductChecklist p) async {
+    final ctrl = TextEditingController(text: p.boughtLocation);
+    const presets = ['Wakulima', 'Marikiti', 'City Park', 'Kangemi', 'Gikomba'];
+    final loc = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Where Bought · ${p.itemName}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: presets
+                  .map(
+                    (x) => ActionChip(
+                      label: Text(x, style: const TextStyle(fontSize: 12)),
+                      onPressed: () => ctrl.text = x,
+                    ),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'Stall / Market / Supplier',
+                hintText: 'e.g. Wakulima Stall 14',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save Location'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (loc == null) return;
+    await _runUnifiedAction(
+      'uloc:${p.key}',
+      () => widget.service.updateOwnerUnifiedProduct(
+        itemIds: p.itemIds,
+        boughtLocation: loc,
+      ),
+    );
+  }
+
+  Future<void> _editUnifiedNote(UnifiedProductChecklist p) async {
+    final ctrl = TextEditingController(text: p.ownerNote);
+    final note = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Vero Note · ${p.itemName}'),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            hintText: 'e.g. 60 kgs at loading dock, remaining 40 kgs arriving 3pm',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save Note'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (note == null) return;
+    await _runUnifiedAction(
+      'unote:${p.key}',
+      () => widget.service.updateOwnerUnifiedProduct(
+        itemIds: p.itemIds,
+        ownerNote: note,
+      ),
+    );
+  }
+
+  Future<void> _createWorkerInvite() async {
+    await _runUnifiedAction('invite', () async {
       final invite = await widget.service.createWorkerInvite();
       if (!mounted) return;
-      final link = 'ttgworker://join?token=${Uri.encodeComponent(invite.token)}';
+      final link =
+          'ttgworker://join?token=${Uri.encodeComponent(invite.token)}';
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -599,19 +1009,7 @@ class _GroundChecklistMonitorSheetState
           ],
         ),
       );
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              UserFriendlyError.format(e, fallback: 'Could not create token.'),
-            ),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    });
   }
 
   @override
@@ -633,70 +1031,277 @@ class _GroundChecklistMonitorSheetState
                   ),
                 ),
                 FilledButton.icon(
-                  onPressed: _busy ? null : _createWorkerInvite,
+                  onPressed: _pendingKeys.contains('invite') ? null : _createWorkerInvite,
                   style: FilledButton.styleFrom(backgroundColor: AppTheme.forestGreen),
-                  icon: const Icon(Icons.group_add_outlined, size: 18),
+                  icon: _inlineBtnIcon(
+                    _pendingKeys.contains('invite'),
+                    const Icon(Icons.group_add_outlined, size: 18),
+                  ),
                   label: const Text('Worker Token'),
                 ),
                 IconButton(
-                  onPressed: _loading ? null : _load,
-                  icon: const Icon(Icons.refresh),
+                  onPressed: _pendingKeys.contains('refresh')
+                      ? null
+                      : () => _load(actionKey: 'refresh'),
+                  icon: _inlineBtnIcon(
+                    _pendingKeys.contains('refresh'),
+                    const Icon(Icons.refresh),
+                  ),
                 ),
               ],
             ),
+            const SizedBox(height: 8),
+            SegmentedButton<bool>(
+              segments: [
+                ButtonSegment(
+                  value: true,
+                  icon: const Icon(Icons.layers_outlined, size: 16),
+                  label: Text('Unified Products (${_unified.length})'),
+                ),
+                ButtonSegment(
+                  value: false,
+                  icon: const Icon(Icons.receipt_long_outlined, size: 16),
+                  label: Text('By Invoice (${_lists.length})'),
+                ),
+              ],
+              selected: {_showUnified},
+              onSelectionChanged: (s) => setState(() => _showUnified = s.first),
+            ),
             const SizedBox(height: 10),
             Expanded(
-              child: _loading
+              child: _initialLoading
                   ? const Center(child: CircularProgressIndicator())
                   : _error != null
                       ? Center(child: Text(_error!, textAlign: TextAlign.center))
-                      : _lists.isEmpty
-                          ? const Center(
-                              child: Text(
-                                'No active ground checklists yet.\nSave a new invoice or open an invoice and tap "Checklist".',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: AppTheme.slateMuted),
-                              ),
-                            )
-                          : ListView.separated(
-                              itemCount: _lists.length,
-                              separatorBuilder: (_, _) => const SizedBox(height: 8),
-                              itemBuilder: (_, idx) {
-                                final c = _lists[idx];
-                                final inv = widget.vault.invoices
-                                    .where((i) => i.id == c.invoiceId)
-                                    .firstOrNull;
-                                return Card(
-                                  child: ListTile(
-                                    title: Text(
-                                      '${c.restaurantName} · ${c.invoiceNumber}',
-                                      style: const TextStyle(fontWeight: FontWeight.w700),
-                                    ),
-                                    subtitle: Text(
-                                      'Bought: ${c.boughtCount}/${c.items.length} · At Loading Area: ${c.loadedCount}/${c.items.length}'
-                                      '${c.delegatedSpentTotal > 0 ? ' · Delegated: KSh ${c.delegatedSpentTotal.toStringAsFixed(0)}' : ''}',
-                                      style: const TextStyle(fontSize: 12),
-                                    ),
-                                    trailing: const Icon(Icons.chevron_right),
-                                    onTap: inv == null
-                                        ? null
-                                        : () async {
-                                            await GroundChecklistSheet.show(
-                                              context,
-                                              invoice: inv,
-                                              viewModel: widget.viewModel,
-                                              service: widget.service,
-                                            );
-                                            _load();
-                                          },
-                                  ),
-                                );
-                              },
-                            ),
+                      : _showUnified
+                          ? _buildUnifiedList()
+                          : _buildInvoiceList(),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildUnifiedList() {
+    if (_unified.isEmpty) {
+      return const Center(
+        child: Text(
+          'No active products to procure yet.\nSave an invoice or tap "Checklist" inside an invoice.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppTheme.slateMuted),
+        ),
+      );
+    }
+    return ListView.separated(
+      itemCount: _unified.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (_, idx) {
+        final p = _unified[idx];
+        final bKey = 'ubuy:${p.key}';
+        final dKey = 'udeleg:${p.key}';
+        return Card(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${p.itemName} — ${_fmtQty(p.totalQty)} ${p.unit}',
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: p.loadedPercent == 100
+                            ? AppTheme.successSurface
+                            : AppTheme.infoSurface,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '${p.loadedPercent}% at Dock (${_fmtQty(p.loadedQty)}/${_fmtQty(p.totalQty)})',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: p.loadedPercent == 100
+                              ? AppTheme.forestGreen
+                              : AppTheme.info,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Split: ${p.breakdownExplanation}',
+                  style: const TextStyle(fontSize: 12, color: AppTheme.slateMuted),
+                ),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(
+                  value: p.totalQty > 0 ? p.loadedQty / p.totalQty : 0,
+                  minHeight: 6,
+                  borderRadius: BorderRadius.circular(4),
+                  color: AppTheme.forestGreen,
+                  backgroundColor: AppTheme.borderSubtle,
+                ),
+                if (p.remainingToBuy > 0 || p.remainingToLoad > 0) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Remaining to buy: ${_fmtQty(p.remainingToBuy)} ${p.unit} · Remaining to dock: ${_fmtQty(p.remainingToLoad)} ${p.unit}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.warning,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    FilterChip(
+                      avatar: _pendingKeys.contains(bKey)
+                          ? _inlineBtnIcon(true, const SizedBox())
+                          : null,
+                      label: Text(
+                        p.availableBoughtQty > 0 && p.availableBoughtQty < p.totalQty
+                            ? 'Bought ${_fmtQty(p.availableBoughtQty)}/${_fmtQty(p.totalQty)}'
+                            : 'All Bought by Vero',
+                      ),
+                      selected: p.availableBoughtQty >= p.totalQty - 0.001,
+                      onSelected: _pendingKeys.contains(bKey)
+                          ? null
+                          : (v) => _runUnifiedAction(
+                                bKey,
+                                () => widget.service.updateOwnerUnifiedProduct(
+                                  itemIds: p.itemIds,
+                                  boughtByOwner: v,
+                                ),
+                              ),
+                    ),
+                    ActionChip(
+                      avatar: _inlineBtnIcon(
+                        _pendingKeys.contains('ubqty:${p.key}'),
+                        const Icon(Icons.edit_outlined, size: 15),
+                      ),
+                      label: const Text('Partial Bought'),
+                      onPressed: () => _editUnifiedBoughtQty(p),
+                    ),
+                    FilterChip(
+                      avatar: _pendingKeys.contains(dKey)
+                          ? _inlineBtnIcon(true, const SizedBox())
+                          : null,
+                      label: const Text('Delegate to Casual'),
+                      selected: p.delegatedToWorker,
+                      onSelected: _pendingKeys.contains(dKey)
+                          ? null
+                          : (v) => _runUnifiedAction(
+                                dKey,
+                                () => widget.service.updateOwnerUnifiedProduct(
+                                  itemIds: p.itemIds,
+                                  delegatedToWorker: v,
+                                ),
+                              ),
+                    ),
+                    ActionChip(
+                      avatar: _inlineBtnIcon(
+                        _pendingKeys.contains('uloc:${p.key}'),
+                        const Icon(Icons.location_on_outlined, size: 15),
+                      ),
+                      label: Text(
+                        p.boughtLocation.isNotEmpty
+                            ? p.boughtLocation
+                            : 'Pickup Spot',
+                      ),
+                      onPressed: () => _editUnifiedLocation(p),
+                    ),
+                    ActionChip(
+                      avatar: _inlineBtnIcon(
+                        _pendingKeys.contains('unote:${p.key}'),
+                        const Icon(Icons.comment_outlined, size: 15),
+                      ),
+                      label: Text(p.ownerNote.isNotEmpty ? 'Edit Note' : 'Add Note'),
+                      onPressed: () => _editUnifiedNote(p),
+                    ),
+                  ],
+                ),
+                if (p.ownerNote.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Vero note: ${p.ownerNote}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                if (p.workerNote.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '${p.workerNoteBy.isNotEmpty ? p.workerNoteBy : 'Worker'} note: ${p.workerNote}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.info,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildInvoiceList() {
+    if (_lists.isEmpty) {
+      return const Center(
+        child: Text(
+          'No active ground checklists yet.',
+          style: TextStyle(color: AppTheme.slateMuted),
+        ),
+      );
+    }
+    return ListView.separated(
+      itemCount: _lists.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (_, idx) {
+        final c = _lists[idx];
+        final inv = widget.vault.invoices
+            .where((i) => i.id == c.invoiceId)
+            .firstOrNull;
+        return Card(
+          child: ListTile(
+            title: Text(
+              '${c.restaurantName} · ${c.invoiceNumber}',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            subtitle: Text(
+              'Bought: ${c.boughtCount}/${c.items.length} · At Loading Area: ${c.loadedCount}/${c.items.length}'
+              '${c.delegatedSpentTotal > 0 ? ' · Delegated: KSh ${c.delegatedSpentTotal.toStringAsFixed(0)}' : ''}',
+              style: const TextStyle(fontSize: 12),
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: inv == null
+                ? null
+                : () async {
+                    await GroundChecklistSheet.show(
+                      context,
+                      invoice: inv,
+                      viewModel: widget.viewModel,
+                      service: widget.service,
+                    );
+                    _load();
+                  },
+          ),
+        );
+      },
     );
   }
 }
