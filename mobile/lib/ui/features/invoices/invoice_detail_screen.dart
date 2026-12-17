@@ -18,6 +18,7 @@ import '../documents/document_ocr_converter.dart';
 import '../documents/document_ocr_import_sheet.dart';
 import '../documents/document_studio_screen.dart';
 import '../kra/kra_tax_center_screen.dart';
+import 'ground_checklist_sheet.dart';
 import 'invoice_editor_screen.dart';
 import 'invoice_formatters.dart';
 import 'invoice_pdf_builder.dart';
@@ -1011,6 +1012,34 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                     subtitle: Text(
                       'Combined at month-end under KRA & eTIMS Tax -> Monthly Hotel.',
                       style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ),
+              if (!inv.isDraft)
+                Card(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  child: ListTile(
+                    dense: true,
+                    leading: const Icon(
+                      Icons.fact_check_outlined,
+                      color: AppTheme.forestGreen,
+                    ),
+                    title: const Text(
+                      'On-Ground Procurement & Loading Checklist',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: const Text(
+                      'Mark items bought by Vero, delegate to casuals, or confirm loaded.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    trailing: OutlinedButton(
+                      key: const Key('btn_invoice_ground_checklist'),
+                      onPressed: () => GroundChecklistSheet.show(
+                        context,
+                        invoice: inv,
+                        viewModel: context.read<InvoicesViewModel>(),
+                      ),
+                      child: const Text('Checklist'),
                     ),
                   ),
                 ),

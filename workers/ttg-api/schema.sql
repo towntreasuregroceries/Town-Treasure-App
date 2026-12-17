@@ -106,3 +106,53 @@ CREATE TABLE IF NOT EXISTS staged_pod_stamps (
   captured_at TEXT NOT NULL DEFAULT '',
   sha256 TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS worker_invites (
+  id TEXT PRIMARY KEY,
+  owner_user_id TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  owner_email TEXT,
+  owner_name TEXT NOT NULL DEFAULT 'Account owner',
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_worker_invites_owner ON worker_invites(owner_user_id);
+
+CREATE TABLE IF NOT EXISTS ground_checklists (
+  id TEXT PRIMARY KEY,
+  owner_user_id TEXT NOT NULL,
+  invoice_id TEXT NOT NULL,
+  invoice_number TEXT NOT NULL,
+  restaurant_name TEXT NOT NULL DEFAULT 'General Wholesale',
+  invoice_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(owner_user_id, invoice_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ground_checklists_owner_status ON ground_checklists(owner_user_id, status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS ground_checklist_items (
+  id TEXT PRIMARY KEY,
+  checklist_id TEXT NOT NULL,
+  owner_user_id TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  item_name TEXT NOT NULL,
+  qty REAL NOT NULL DEFAULT 1,
+  unit TEXT NOT NULL DEFAULT 'kgs',
+  bought_by_owner INTEGER NOT NULL DEFAULT 0,
+  bought_at TEXT NOT NULL DEFAULT '',
+  delegated_to_worker INTEGER NOT NULL DEFAULT 0,
+  delegated_budget REAL NOT NULL DEFAULT 0,
+  delegated_amount_spent REAL NOT NULL DEFAULT 0,
+  delegated_qty_bought REAL NOT NULL DEFAULT 0,
+  delegated_bought_by TEXT NOT NULL DEFAULT '',
+  delegated_bought_at TEXT NOT NULL DEFAULT '',
+  applied_to_invoice_cost INTEGER NOT NULL DEFAULT 0,
+  loaded_by_worker INTEGER NOT NULL DEFAULT 0,
+  loaded_by_name TEXT NOT NULL DEFAULT '',
+  loaded_at TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ground_checklist_items_list ON ground_checklist_items(checklist_id, sort_order ASC);

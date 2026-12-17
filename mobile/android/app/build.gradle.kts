@@ -48,6 +48,11 @@ android {
             applicationId = "com.towntreasuregroceries.clerk"
             resValue("string", "app_name", "Town Treasure Clerk")
         }
+        create("worker") {
+            dimension = "app"
+            applicationId = "com.towntreasuregroceries.worker"
+            resValue("string", "app_name", "Town Treasure Ground")
+        }
     }
 
     signingConfigs {

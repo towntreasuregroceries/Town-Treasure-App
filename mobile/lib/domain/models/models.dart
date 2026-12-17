@@ -3,6 +3,7 @@ export 'borrowing.dart';
 export 'branded_document.dart';
 export 'company_loan.dart';
 export 'expense.dart';
+export 'ground_checklist.dart';
 export 'invoice.dart';
 export 'invoice_line_item.dart';
 export 'kra_tax.dart';

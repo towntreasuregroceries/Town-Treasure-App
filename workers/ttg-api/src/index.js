@@ -1499,6 +1499,185 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
     }
   }
 
+  // --- Casual Worker Ground Checklist API ---
+  if (request.method === 'POST' && path === '/worker') {
+    const parsed = await readBoundedJson(request, MAX_JSON_BODY_BYTES, 'Worker payload is too large.');
+    if (parsed.error) return parsed.error;
+    const body = parsed.data;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return jsonResponse(400, { error: 'Worker request body must be a JSON object.' }, request);
+    }
+
+    try {
+      if (body.action === 'create_invite') {
+        const auth = await authenticateSupabaseUser(request, env, fetchImpl);
+        if (auth.error) return auth.error;
+        const token = makeInviteToken();
+        const tokenHash = await sha256Hex(token);
+        const ownerName = auth.fullName || cleanText(auth.email?.split('@')[0] ?? '', 120) || 'Account owner';
+        const nowMs = Date.now();
+        const nowIso = new Date(nowMs).toISOString();
+        const expiresAt = new Date(nowMs + MAX_INVITE_LIFETIME_MS).toISOString();
+        const inviteId = `winv_${crypto.randomUUID()}`;
+
+        await env.DB.prepare(
+          'INSERT INTO worker_invites (id, owner_user_id, token_hash, owner_email, owner_name, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        )
+          .bind(inviteId, auth.userId, tokenHash, auth.email, ownerName, expiresAt, nowIso)
+          .run();
+
+        if (body.revoke_previous === true) {
+          await env.DB.prepare(
+            'UPDATE worker_invites SET revoked_at = ? WHERE owner_user_id = ? AND revoked_at IS NULL AND id != ?',
+          )
+            .bind(nowIso, auth.userId, inviteId)
+            .run();
+        }
+
+        return jsonResponse(
+          200,
+          {
+            token,
+            invite: {
+              id: inviteId,
+              owner_user_id: auth.userId,
+              owner_email: auth.email,
+              owner_name: ownerName,
+              expires_at: expiresAt,
+            },
+          },
+          request,
+        );
+      }
+
+      const resolution = await resolveWorkerInvite(env, body.invite_token);
+      if (!resolution.ok) {
+        return jsonResponse(401, { error: resolution.error }, request);
+      }
+      const invite = resolution.invite;
+
+      if (body.action === 'list') {
+        const checklists = await loadChecklistsForOwner(env, invite.owner_user_id, true);
+        return jsonResponse(
+          200,
+          {
+            owner_name: invite.owner_name,
+            expires_at: invite.expires_at,
+            checklists,
+          },
+          request,
+        );
+      }
+
+      const itemId = cleanText(body.item_id ?? '', 160, true);
+      const workerName = cleanText(body.worker_name ?? '', 80, true) || 'Casual Worker';
+      if (!itemId) {
+        return jsonResponse(400, { error: 'A valid checklist item ID is required.' }, request);
+      }
+
+      const itemRow = await env.DB.prepare(
+        `SELECT i.*, c.status AS checklist_status
+         FROM ground_checklist_items i
+         JOIN ground_checklists c ON c.id = i.checklist_id
+         WHERE i.id = ? AND i.owner_user_id = ?`,
+      )
+        .bind(itemId, invite.owner_user_id)
+        .first();
+
+      if (!itemRow || itemRow.checklist_status !== 'active') {
+        return jsonResponse(404, { error: 'Checklist item not found or already completed by Vero.' }, request);
+      }
+
+      const nowIso = new Date().toISOString();
+
+      if (body.action === 'record_delegated_purchase') {
+        if (Number(itemRow.delegated_to_worker) !== 1) {
+          return jsonResponse(
+            403,
+            { error: 'This item is not marked as delegated for casual purchase by Vero.' },
+            request,
+          );
+        }
+        const amountSpent = Number(body.amount_spent);
+        if (!Number.isFinite(amountSpent) || amountSpent <= 0) {
+          return jsonResponse(400, { error: 'Enter a valid amount spent greater than 0.' }, request);
+        }
+        const qtyBoughtRaw = Number(body.qty_bought);
+        const qtyBought =
+          Number.isFinite(qtyBoughtRaw) && qtyBoughtRaw > 0
+            ? qtyBoughtRaw
+            : Number(itemRow.qty) || 1;
+
+        await env.DB.prepare(
+          `UPDATE ground_checklist_items
+           SET delegated_amount_spent = ?,
+               delegated_qty_bought = ?,
+               delegated_bought_by = ?,
+               delegated_bought_at = ?,
+               updated_at = ?
+           WHERE id = ? AND owner_user_id = ?`,
+        )
+          .bind(amountSpent, qtyBought, workerName, nowIso, nowIso, itemId, invite.owner_user_id)
+          .run();
+        await env.DB.prepare('UPDATE ground_checklists SET updated_at = ? WHERE id = ?')
+          .bind(nowIso, itemRow.checklist_id)
+          .run();
+
+        const updated = await loadChecklistItemById(env, itemId, invite.owner_user_id);
+        return jsonResponse(200, { ok: true, item: sanitizeChecklistItem(updated) }, request);
+      }
+
+      if (body.action === 'mark_loaded') {
+        const loaded = body.loaded !== false;
+        const isBought = Number(itemRow.bought_by_owner) === 1;
+        const isDelegatedBought =
+          Number(itemRow.delegated_to_worker) === 1 && Number(itemRow.delegated_amount_spent) > 0;
+        if (loaded && !isBought && !isDelegatedBought) {
+          return jsonResponse(
+            409,
+            {
+              error:
+                'Wait until Vero marks this item as bought, or record the delegated purchase amount first.',
+            },
+            request,
+          );
+        }
+
+        await env.DB.prepare(
+          `UPDATE ground_checklist_items
+           SET loaded_by_worker = ?,
+               loaded_by_name = ?,
+               loaded_at = ?,
+               updated_at = ?
+           WHERE id = ? AND owner_user_id = ?`,
+        )
+          .bind(
+            loaded ? 1 : 0,
+            loaded ? workerName : '',
+            loaded ? nowIso : '',
+            nowIso,
+            itemId,
+            invite.owner_user_id,
+          )
+          .run();
+        await env.DB.prepare('UPDATE ground_checklists SET updated_at = ? WHERE id = ?')
+          .bind(nowIso, itemRow.checklist_id)
+          .run();
+
+        const updated = await loadChecklistItemById(env, itemId, invite.owner_user_id);
+        return jsonResponse(200, { ok: true, item: sanitizeChecklistItem(updated) }, request);
+      }
+
+      return jsonResponse(400, { error: `Unsupported worker action: ${body.action}` }, request);
+    } catch (error) {
+      return jsonResponse(
+        400,
+        { error: error instanceof Error ? error.message : 'Worker request failed.' },
+        request,
+      );
+    }
+  }
+
   // --- All remaining routes require an authenticated Supabase owner JWT ---
   const auth = await authenticateSupabaseUser(request, env, fetchImpl);
   if (auth.error) return auth.error;
@@ -1794,7 +1973,325 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
     }
   }
 
+  // --- Owner Ground Checklists API ---
+  if (request.method === 'GET' && path === '/checklists') {
+    const checklists = await loadChecklistsForOwner(env, userId, false);
+    return jsonResponse(200, { checklists }, request);
+  }
+
+  if (request.method === 'POST' && path === '/checklists/sync') {
+    const parsed = await readBoundedJson(request, MAX_JSON_BODY_BYTES, 'Checklist payload too large.');
+    if (parsed.error) return parsed.error;
+    const body = parsed.data;
+    const invoiceId = cleanText(body?.invoice_id ?? '', 120, true);
+    const invoiceNumber = cleanText(body?.invoice_number ?? '', 80, true);
+    const restaurantName = cleanText(body?.restaurant_name ?? '', 120, true) || 'General Wholesale';
+    const invoiceDate = cleanText(body?.invoice_date ?? '', 32, true);
+    const rawItems = Array.isArray(body?.items) ? body.items : [];
+    if (!invoiceId || !invoiceNumber) {
+      return jsonResponse(400, { error: 'invoice_id and invoice_number are required.' }, request);
+    }
+
+    const nowIso = new Date().toISOString();
+    const existingList = await env.DB.prepare(
+      'SELECT id, created_at FROM ground_checklists WHERE owner_user_id = ? AND invoice_id = ?',
+    )
+      .bind(userId, invoiceId)
+      .first();
+    const checklistId = existingList?.id || `chk_${invoiceId}`;
+
+    await env.DB.prepare(
+      `INSERT INTO ground_checklists
+       (id, owner_user_id, invoice_id, invoice_number, restaurant_name, invoice_date, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)
+       ON CONFLICT(owner_user_id, invoice_id) DO UPDATE SET
+         invoice_number = excluded.invoice_number,
+         restaurant_name = excluded.restaurant_name,
+         invoice_date = excluded.invoice_date,
+         status = 'active',
+         updated_at = excluded.updated_at`,
+    )
+      .bind(checklistId, userId, invoiceId, invoiceNumber, restaurantName, invoiceDate, nowIso, nowIso)
+      .run();
+
+    const prevItemsRes = await env.DB.prepare(
+      'SELECT * FROM ground_checklist_items WHERE checklist_id = ? AND owner_user_id = ?',
+    )
+      .bind(checklistId, userId)
+      .all();
+    const prevByName = new Map();
+    for (const r of prevItemsRes.results || []) {
+      const k = String(r.item_name || '').trim().toLowerCase();
+      if (!prevByName.has(k)) prevByName.set(k, r);
+    }
+
+    await env.DB.prepare(
+      'DELETE FROM ground_checklist_items WHERE checklist_id = ? AND owner_user_id = ?',
+    )
+      .bind(checklistId, userId)
+      .run();
+
+    for (let i = 0; i < rawItems.length; i++) {
+      const it = rawItems[i] || {};
+      const itemName = cleanText(it.item_name ?? it.desc ?? '', 120, true);
+      if (!itemName) continue;
+      const qty = Number(it.qty) > 0 ? Number(it.qty) : 1;
+      const unit = cleanText(it.unit ?? 'kgs', 32, true) || 'kgs';
+      const prev = prevByName.get(itemName.toLowerCase());
+      const itemId = prev?.id || `chkitem_${invoiceId}_${i}`;
+
+      await env.DB.prepare(
+        `INSERT INTO ground_checklist_items (
+           id, checklist_id, owner_user_id, sort_order, item_name, qty, unit,
+           bought_by_owner, bought_at, delegated_to_worker, delegated_budget,
+           delegated_amount_spent, delegated_qty_bought, delegated_bought_by, delegated_bought_at,
+           applied_to_invoice_cost, loaded_by_worker, loaded_by_name, loaded_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          itemId,
+          checklistId,
+          userId,
+          i,
+          itemName,
+          qty,
+          unit,
+          prev ? Number(prev.bought_by_owner) : 0,
+          prev ? String(prev.bought_at || '') : '',
+          prev ? Number(prev.delegated_to_worker) : 0,
+          prev ? Number(prev.delegated_budget || 0) : 0,
+          prev ? Number(prev.delegated_amount_spent || 0) : 0,
+          prev ? Number(prev.delegated_qty_bought || 0) : 0,
+          prev ? String(prev.delegated_bought_by || '') : '',
+          prev ? String(prev.delegated_bought_at || '') : '',
+          prev ? Number(prev.applied_to_invoice_cost || 0) : 0,
+          prev ? Number(prev.loaded_by_worker || 0) : 0,
+          prev ? String(prev.loaded_by_name || '') : '',
+          prev ? String(prev.loaded_at || '') : '',
+          nowIso,
+        )
+        .run();
+    }
+
+    const updated = await loadSingleChecklist(env, checklistId, userId, false);
+    return jsonResponse(200, { ok: true, checklist: updated }, request);
+  }
+
+  if (path.startsWith('/checklists/by-invoice/') && request.method === 'DELETE') {
+    const invoiceId = decodeURIComponent(path.slice('/checklists/by-invoice/'.length)).trim();
+    if (!invoiceId) {
+      return jsonResponse(400, { error: 'Invoice ID is required.' }, request);
+    }
+    const existing = await env.DB.prepare(
+      'SELECT id FROM ground_checklists WHERE owner_user_id = ? AND invoice_id = ?',
+    )
+      .bind(userId, invoiceId)
+      .first();
+    if (existing) {
+      await env.DB.prepare('DELETE FROM ground_checklist_items WHERE checklist_id = ? AND owner_user_id = ?')
+        .bind(existing.id, userId)
+        .run();
+      await env.DB.prepare('DELETE FROM ground_checklists WHERE id = ? AND owner_user_id = ?')
+        .bind(existing.id, userId)
+        .run();
+    }
+    return jsonResponse(200, { deleted: Boolean(existing) }, request);
+  }
+
+  if (path.startsWith('/checklists/')) {
+    const rest = path.slice('/checklists/'.length);
+    const parts = rest.split('/').filter(Boolean);
+    const checklistId = decodeURIComponent(parts[0] || '');
+    if (!checklistId) {
+      return jsonResponse(400, { error: 'Checklist ID is required.' }, request);
+    }
+
+    if (request.method === 'POST' && parts[1] === 'complete') {
+      await env.DB.prepare('DELETE FROM ground_checklist_items WHERE checklist_id = ? AND owner_user_id = ?')
+        .bind(checklistId, userId)
+        .run();
+      const del = await env.DB.prepare('DELETE FROM ground_checklists WHERE id = ? AND owner_user_id = ?')
+        .bind(checklistId, userId)
+        .run();
+      return jsonResponse(200, { completed: (del.meta?.changes ?? 0) > 0 }, request);
+    }
+
+    if (request.method === 'PATCH' && parts[1] === 'items' && parts[2]) {
+      const itemId = decodeURIComponent(parts[2]);
+      const parsed = await readBoundedJson(request, MAX_JSON_BODY_BYTES, 'Item update too large.');
+      if (parsed.error) return parsed.error;
+      const body = parsed.data || {};
+      const existing = await loadChecklistItemById(env, itemId, userId);
+      if (!existing || existing.checklist_id !== checklistId) {
+        return jsonResponse(404, { error: 'Checklist item not found.' }, request);
+      }
+
+      const nowIso = new Date().toISOString();
+      const sets = ['updated_at = ?'];
+      const vals = [nowIso];
+
+      if (typeof body.bought_by_owner === 'boolean') {
+        sets.push('bought_by_owner = ?', 'bought_at = ?');
+        vals.push(body.bought_by_owner ? 1 : 0, body.bought_by_owner ? nowIso : '');
+      }
+      if (typeof body.delegated_to_worker === 'boolean') {
+        sets.push('delegated_to_worker = ?');
+        vals.push(body.delegated_to_worker ? 1 : 0);
+      }
+      if (body.delegated_budget !== undefined) {
+        const b = Number(body.delegated_budget);
+        sets.push('delegated_budget = ?');
+        vals.push(Number.isFinite(b) && b >= 0 ? b : 0);
+      }
+      if (typeof body.applied_to_invoice_cost === 'boolean') {
+        sets.push('applied_to_invoice_cost = ?');
+        vals.push(body.applied_to_invoice_cost ? 1 : 0);
+      }
+      if (typeof body.loaded_by_worker === 'boolean') {
+        sets.push('loaded_by_worker = ?', 'loaded_by_name = ?', 'loaded_at = ?');
+        vals.push(
+          body.loaded_by_worker ? 1 : 0,
+          body.loaded_by_worker ? 'Vero (Owner)' : '',
+          body.loaded_by_worker ? nowIso : '',
+        );
+      }
+
+      vals.push(itemId, userId);
+      await env.DB.prepare(
+        `UPDATE ground_checklist_items SET ${sets.join(', ')} WHERE id = ? AND owner_user_id = ?`,
+      )
+        .bind(...vals)
+        .run();
+      await env.DB.prepare('UPDATE ground_checklists SET updated_at = ? WHERE id = ?')
+        .bind(nowIso, checklistId)
+        .run();
+
+      const updatedItem = await loadChecklistItemById(env, itemId, userId);
+      return jsonResponse(200, { ok: true, item: rowToChecklistItemDto(updatedItem) }, request);
+    }
+  }
+
   return jsonResponse(404, { error: 'Route not found.' }, request);
+}
+
+async function resolveWorkerInvite(env, token) {
+  if (typeof token !== 'string' || !token.trim()) {
+    return { ok: false, error: 'Missing worker invite token.' };
+  }
+  const tokenHash = await sha256Hex(token.trim());
+  const invite = await env.DB.prepare(
+    'SELECT id, owner_user_id, owner_email, owner_name, expires_at, revoked_at FROM worker_invites WHERE token_hash = ?',
+  )
+    .bind(tokenHash)
+    .first();
+  if (!invite) {
+    return { ok: false, error: 'This worker link is invalid. Ask Vero for a new link.' };
+  }
+  if (invite.revoked_at) {
+    return { ok: false, error: 'This worker link has been revoked. Ask Vero for a new link.' };
+  }
+  if (Date.parse(invite.expires_at) <= Date.now()) {
+    return { ok: false, error: 'This 30-day worker link has expired. Ask Vero for a new link.' };
+  }
+  return { ok: true, invite };
+}
+
+function rowToChecklistItemDto(r) {
+  return {
+    id: r.id,
+    checklist_id: r.checklist_id,
+    sort_order: Number(r.sort_order ?? 0),
+    item_name: r.item_name,
+    qty: Number(r.qty ?? 1),
+    unit: r.unit || 'kgs',
+    bought_by_owner: Number(r.bought_by_owner) === 1,
+    bought_at: r.bought_at || '',
+    delegated_to_worker: Number(r.delegated_to_worker) === 1,
+    delegated_budget: Number(r.delegated_budget ?? 0),
+    delegated_amount_spent: Number(r.delegated_amount_spent ?? 0),
+    delegated_qty_bought: Number(r.delegated_qty_bought ?? 0),
+    delegated_bought_by: r.delegated_bought_by || '',
+    delegated_bought_at: r.delegated_bought_at || '',
+    applied_to_invoice_cost: Number(r.applied_to_invoice_cost) === 1,
+    loaded_by_worker: Number(r.loaded_by_worker) === 1,
+    loaded_by_name: r.loaded_by_name || '',
+    loaded_at: r.loaded_at || '',
+    updated_at: r.updated_at || '',
+  };
+}
+
+function sanitizeChecklistItem(r) {
+  const dto = rowToChecklistItemDto(r);
+  delete dto.applied_to_invoice_cost;
+  return dto;
+}
+
+async function loadChecklistItemById(env, itemId, ownerUserId) {
+  return env.DB.prepare(
+    'SELECT * FROM ground_checklist_items WHERE id = ? AND owner_user_id = ?',
+  )
+    .bind(itemId, ownerUserId)
+    .first();
+}
+
+async function loadSingleChecklist(env, checklistId, ownerUserId, forWorker) {
+  const c = await env.DB.prepare(
+    'SELECT * FROM ground_checklists WHERE id = ? AND owner_user_id = ?',
+  )
+    .bind(checklistId, ownerUserId)
+    .first();
+  if (!c) return null;
+  const itemsRes = await env.DB.prepare(
+    'SELECT * FROM ground_checklist_items WHERE checklist_id = ? AND owner_user_id = ? ORDER BY sort_order ASC',
+  )
+    .bind(checklistId, ownerUserId)
+    .all();
+  const items = (itemsRes.results || []).map(r =>
+    forWorker ? sanitizeChecklistItem(r) : rowToChecklistItemDto(r),
+  );
+  return {
+    id: c.id,
+    invoice_id: c.invoice_id,
+    invoice_number: c.invoice_number,
+    restaurant_name: c.restaurant_name,
+    invoice_date: c.invoice_date,
+    status: c.status,
+    created_at: c.created_at,
+    updated_at: c.updated_at,
+    items,
+  };
+}
+
+async function loadChecklistsForOwner(env, ownerUserId, forWorker) {
+  const listsRes = await env.DB.prepare(
+    "SELECT * FROM ground_checklists WHERE owner_user_id = ? AND status = 'active' ORDER BY updated_at DESC LIMIT 60",
+  )
+    .bind(ownerUserId)
+    .all();
+  const lists = listsRes.results || [];
+  if (lists.length === 0) return [];
+  const itemsRes = await env.DB.prepare(
+    'SELECT * FROM ground_checklist_items WHERE owner_user_id = ? ORDER BY sort_order ASC',
+  )
+    .bind(ownerUserId)
+    .all();
+  const byChecklist = new Map();
+  for (const r of itemsRes.results || []) {
+    const arr = byChecklist.get(r.checklist_id) || [];
+    arr.push(forWorker ? sanitizeChecklistItem(r) : rowToChecklistItemDto(r));
+    byChecklist.set(r.checklist_id, arr);
+  }
+  return lists.map(c => ({
+    id: c.id,
+    invoice_id: c.invoice_id,
+    invoice_number: c.invoice_number,
+    restaurant_name: c.restaurant_name,
+    invoice_date: c.invoice_date,
+    status: c.status,
+    created_at: c.created_at,
+    updated_at: c.updated_at,
+    items: byChecklist.get(c.id) || [],
+  }));
 }
 
 export default {

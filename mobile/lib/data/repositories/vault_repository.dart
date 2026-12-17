@@ -102,6 +102,8 @@ class VaultRepository extends ChangeNotifier {
   final SupabaseGateway _supabase;
   final Duration _syncDebounceDuration;
 
+  SupabaseGateway get supabase => _supabase;
+
   Future<Map<String, dynamic>> getSavedPrinterConfig() =>
       _storage.getSavedPrinterConfig();
 

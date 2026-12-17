@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../../data/repositories/vault_repository.dart';
+import '../../../data/services/ground_checklist_service.dart';
 import '../../../domain/models/models.dart';
 import 'invoice_formatters.dart';
 
@@ -49,13 +50,96 @@ class InvoicesViewModel extends ChangeNotifier {
   InvoicesViewModel({
     required this._vault,
     this._autoSaveDebounce = const Duration(seconds: 1),
-  }) {
+    GroundChecklistService? checklistService,
+  }) : _checklistService = checklistService ??
+            GroundChecklistService(authGateway: _vault.supabase) {
     _vault.addListener(_onVaultChanged);
     resetEditor();
   }
 
   final VaultRepository _vault;
   final Duration _autoSaveDebounce;
+  final GroundChecklistService _checklistService;
+
+  GroundChecklistService get checklistService => _checklistService;
+
+  Future<void> _syncChecklistBestEffort(Invoice invoice) async {
+    if (invoice.isDraft || invoice.items.isEmpty) return;
+    try {
+      await _checklistService.syncInvoiceChecklist(invoice);
+    } catch (_) {
+      // Best-effort cloud checklist publish; never blocks offline invoice saves.
+    }
+  }
+
+  Future<void> _deleteChecklistBestEffort(String invoiceId) async {
+    try {
+      await _checklistService.deleteChecklistByInvoice(invoiceId);
+    } catch (_) {
+      // Best-effort cleanup when invoice is deleted.
+    }
+  }
+
+  Future<ActionOutcome> applyDelegatedPurchaseToInvoice({
+    required String invoiceId,
+    required GroundChecklistItem item,
+  }) async {
+    final idx = _vault.invoices.indexWhere((i) => i.id == invoiceId);
+    if (idx < 0 || item.delegatedAmountSpent <= 0) {
+      return const ActionOutcome(
+        ok: false,
+        synced: false,
+        message: 'Invoice or delegated amount not found.',
+      );
+    }
+    final inv = _vault.invoices[idx];
+    final targetName = item.itemName.trim().toLowerCase();
+    var matched = false;
+    final updatedItems = inv.items.map((line) {
+      if (!matched && line.desc.trim().toLowerCase() == targetName) {
+        matched = true;
+        final effectiveQty =
+            item.delegatedQtyBought > 0 ? item.delegatedQtyBought : line.qty;
+        final unitBuy =
+            effectiveQty > 0 ? item.delegatedAmountSpent / effectiveQty : 0.0;
+        return line.copyWith(buyPrice: unitBuy);
+      }
+      return line;
+    }).toList();
+    if (!matched) {
+      return const ActionOutcome(
+        ok: false,
+        synced: false,
+        message: 'Matching line item was not found on the invoice.',
+      );
+    }
+    final nextTotalBuy = updatedItems.fold<double>(
+      0,
+      (sum, it) => sum + (it.qty * it.buyPrice),
+    );
+    final updatedInv = inv.copyWith(
+      items: updatedItems,
+      totalBuy: nextTotalBuy,
+      profit: inv.totalSell - nextTotalBuy - inv.deliveryCost - inv.otherCost,
+      updatedAt: DateTime.now().toIso8601String(),
+    );
+    final nextList = List<Invoice>.from(_vault.invoices);
+    nextList[idx] = updatedInv;
+    await _vault.setInvoices(nextList, sync: false);
+    final synced = await _boundedSync();
+    try {
+      await _checklistService.updateOwnerItemState(
+        checklistId: item.checklistId,
+        itemId: item.id,
+        appliedToInvoiceCost: true,
+      );
+    } catch (_) {}
+    return ActionOutcome(
+      ok: true,
+      synced: synced,
+      message: 'Applied KSh ${item.delegatedAmountSpent.toStringAsFixed(0)} buy cost to ${inv.number}.',
+    );
+  }
 
   // --- List filters & memoization caches ---
   String _searchQuery = '';
@@ -671,6 +755,7 @@ class InvoicesViewModel extends ChangeNotifier {
       resetEditor();
     }
     final synced = await _boundedSync();
+    unawaited(_deleteChecklistBestEffort(id));
     return ActionOutcome(
       ok: true,
       synced: synced,
@@ -948,6 +1033,7 @@ class InvoicesViewModel extends ChangeNotifier {
       await _vault.setExpenses(nextExpenses, sync: false);
 
       final synced = await _boundedSync();
+      unawaited(_syncChecklistBestEffort(saved));
       resetEditor();
       return SaveInvoiceResult(
         outcome: SaveInvoiceOutcome.saved,
@@ -985,6 +1071,7 @@ class InvoicesViewModel extends ChangeNotifier {
     list[idx] = updated;
     await _vault.setInvoices(list, sync: false);
     final synced = await _boundedSync();
+    unawaited(_deleteChecklistBestEffort(id));
     return ActionOutcome(
       ok: true,
       synced: synced,
@@ -1060,6 +1147,7 @@ class InvoicesViewModel extends ChangeNotifier {
     list[idx] = updated;
     await _vault.setInvoices(list, sync: false);
     final synced = await _boundedSync();
+    unawaited(_deleteChecklistBestEffort(id));
     return ActionOutcome(
       ok: true,
       synced: synced,
@@ -1259,6 +1347,7 @@ class InvoicesViewModel extends ChangeNotifier {
     }
 
     final synced = await _boundedSync();
+    unawaited(_deleteChecklistBestEffort(id));
     return ActionOutcome(
       ok: true,
       synced: synced,
