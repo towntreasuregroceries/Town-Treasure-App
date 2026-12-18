@@ -14,18 +14,18 @@ class LatestUpdateNotes {
 
   /// Bump this identifier whenever shipping a new instant update so returning
   /// users automatically see the one-time "App Updated — What's New" dialog.
-  static const String updateId = '1.2.19-u21';
+  static const String updateId = '1.2.19-u22';
 
-  static const String versionLabel = 'v1.2.19 · Update #21';
-  static const String releaseDate = '17 Dec 2026';
+  static const String versionLabel = 'v1.2.19 · Update #22';
+  static const String releaseDate = '18 Dec 2026';
   static const String headline =
-      'Owner Mark Loaded, Unified Retire, Repacking & Shortage Tracking';
+      'Loaded Implies Paid, Rock-Solid Checklist Clearing & Worker Catalog';
 
   static const List<String> highlights = [
-    'LOADED BY VERO + RETIRE UNIFIED: Vero can mark items loaded herself and retire completed unified products into order-by-order repacking.',
-    'REPACKING & SHORTAGE TRACKING: Track repacked status and record any item shortage (qty + reason) per restaurant invoice.',
-    'RESTAURANT CATALOG ON WORKER APP: Casual workers tap a specific restaurant to open only its checklist instead of one continuous list.',
-    'PICKUP LOCATION & TWO-WAY NOTES: Tag where items were bought and exchange notes seamlessly with per-button spinners.',
+    'LOADED ITEMS AUTOMATICALLY MARKED BOUGHT: Marking an item Loaded at the dock automatically marks that quantity as Bought/Paid—no more contradicting states.',
+    'PERMANENT CLEAR & ZERO RE-APPEARING ITEMS: Cleared checklists stay completed (never resurrected on reopen), and stale refreshes can no longer overwrite your taps.',
+    'REPACKING, SHORTAGE TRACKING & RESTAURANT CATALOG: Workers tap a restaurant to repack orders one by one and report any shortages.',
+    'SEAMLESS PER-BUTTON SPINNERS: Only the tapped button animates—no full-screen loading flicker.',
   ];
 
   static Future<bool> hasUnseenUpdate(LocalStorageService storage) async {

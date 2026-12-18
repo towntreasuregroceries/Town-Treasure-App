@@ -173,7 +173,8 @@ void main() {
       addTearDown(vm.dispose);
 
       final synced = await service.syncInvoiceChecklist(vault.invoices.first);
-      expect(synced.items.single.delegatedToWorker, isTrue);
+      expect(synced, isNotNull);
+      expect(synced!.items.single.delegatedToWorker, isTrue);
 
       final bought = await service.workerRecordDelegatedPurchase(
         inviteToken: 'tok-123',
@@ -281,6 +282,23 @@ void main() {
       expect(item.repackedBy, 'Brian');
       expect(item.shortageQty, 2.5);
       expect(item.shortageNote, 'Supplier short 2.5 kgs');
+    });
+
+    test('loaded quantity implies bought/paid so remainingToBuy stays 0', () {
+      final item = GroundChecklistItem.fromJson({
+        'id': 'i2',
+        'checklist_id': 'c1',
+        'item_name': 'Tomatoes',
+        'qty': 40,
+        'unit': 'kgs',
+        'bought_by_owner': false,
+        'loaded_by_worker': true,
+        'loaded_qty': 40,
+      });
+      expect(item.effectiveLoadedQty, 40);
+      expect(item.effectiveBoughtQty, 40);
+      expect(item.remainingToBuy, 0);
+      expect(item.remainingToLoad, 0);
     });
   });
 }

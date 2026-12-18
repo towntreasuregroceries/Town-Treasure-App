@@ -2226,11 +2226,22 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
         const alloc = Math.max(0, Math.min(rem, q));
         rem -= alloc;
         const full = alloc >= q - 0.001 && alloc > 0;
-        await env.DB.prepare(
-          'UPDATE ground_checklist_items SET loaded_qty = ?, loaded_by_worker = ?, loaded_by_name = ?, loaded_at = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?',
-        )
-          .bind(alloc, full ? 1 : 0, alloc > 0 ? 'Vero (Owner)' : '', alloc > 0 ? nowIso : '', nowIso, r.id, userId)
-          .run();
+        if (alloc > 0) {
+          // If it's at the loading dock, it is already procured/paid for.
+          const nextBought = Math.max(Number(r.bought_qty ?? 0), alloc);
+          const boughtFull = nextBought >= q - 0.001;
+          await env.DB.prepare(
+            'UPDATE ground_checklist_items SET loaded_qty = ?, loaded_by_worker = ?, loaded_by_name = ?, loaded_at = ?, bought_qty = ?, bought_by_owner = ?, bought_at = CASE WHEN bought_at = \'\' THEN ? ELSE bought_at END, updated_at = ? WHERE id = ? AND owner_user_id = ?',
+          )
+            .bind(alloc, full ? 1 : 0, 'Vero (Owner)', nowIso, nextBought, boughtFull ? 1 : 0, nowIso, nowIso, r.id, userId)
+            .run();
+        } else {
+          await env.DB.prepare(
+            'UPDATE ground_checklist_items SET loaded_qty = 0, loaded_by_worker = 0, loaded_by_name = \'\', loaded_at = \'\', updated_at = ? WHERE id = ? AND owner_user_id = ?',
+          )
+            .bind(nowIso, r.id, userId)
+            .run();
+        }
       }
     }
 
@@ -2300,10 +2311,13 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
 
     const nowIso = new Date().toISOString();
     const existingList = await env.DB.prepare(
-      'SELECT id, created_at FROM ground_checklists WHERE owner_user_id = ? AND invoice_id = ?',
+      'SELECT id, status, created_at FROM ground_checklists WHERE owner_user_id = ? AND invoice_id = ?',
     )
       .bind(userId, invoiceId)
       .first();
+    if (existingList && existingList.status === 'completed' && body?.reopen !== true) {
+      return jsonResponse(200, { ok: true, already_completed: true, checklist: null }, request);
+    }
     const checklistId = existingList?.id || `chk_${invoiceId}`;
 
     await env.DB.prepare(
@@ -2426,14 +2440,25 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
       return jsonResponse(400, { error: 'Checklist ID is required.' }, request);
     }
 
+    if (request.method === 'GET' && parts.length === 1) {
+      const single = await loadSingleChecklist(env, checklistId, userId, false);
+      if (!single || single.status === 'completed') {
+        return jsonResponse(200, { checklist: null, already_completed: single?.status === 'completed' }, request);
+      }
+      return jsonResponse(200, { checklist: single }, request);
+    }
+
     if (request.method === 'POST' && parts[1] === 'complete') {
+      const nowIso = new Date().toISOString();
       await env.DB.prepare('DELETE FROM ground_checklist_items WHERE checklist_id = ? AND owner_user_id = ?')
         .bind(checklistId, userId)
         .run();
-      const del = await env.DB.prepare('DELETE FROM ground_checklists WHERE id = ? AND owner_user_id = ?')
-        .bind(checklistId, userId)
+      const upd = await env.DB.prepare(
+        "UPDATE ground_checklists SET status = 'completed', updated_at = ? WHERE id = ? AND owner_user_id = ?",
+      )
+        .bind(nowIso, checklistId, userId)
         .run();
-      return jsonResponse(200, { completed: (del.meta?.changes ?? 0) > 0 }, request);
+      return jsonResponse(200, { completed: (upd.meta?.changes ?? 0) > 0 }, request);
     }
 
     if (request.method === 'PATCH' && parts[1] === 'items' && parts[2]) {
@@ -2482,14 +2507,25 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
         const full = lq >= existingQty - 0.001 && lq > 0;
         sets.push('loaded_qty = ?', 'loaded_by_worker = ?', 'loaded_by_name = ?', 'loaded_at = ?');
         vals.push(lq, full ? 1 : 0, lq > 0 ? 'Vero (Owner)' : '', lq > 0 ? nowIso : '');
+        if (lq > 0 && body.bought_qty === undefined && body.bought_by_owner === undefined) {
+          const nextBought = Math.max(Number(existing.bought_qty ?? 0), lq);
+          const boughtFull = nextBought >= existingQty - 0.001;
+          sets.push('bought_qty = ?', 'bought_by_owner = ?');
+          vals.push(nextBought, boughtFull ? 1 : 0);
+        }
       } else if (typeof body.loaded_by_worker === 'boolean') {
+        const lq = body.loaded_by_worker ? existingQty : 0;
         sets.push('loaded_by_worker = ?', 'loaded_qty = ?', 'loaded_by_name = ?', 'loaded_at = ?');
         vals.push(
           body.loaded_by_worker ? 1 : 0,
-          body.loaded_by_worker ? existingQty : 0,
+          lq,
           body.loaded_by_worker ? 'Vero (Owner)' : '',
           body.loaded_by_worker ? nowIso : '',
         );
+        if (body.loaded_by_worker && body.bought_qty === undefined && body.bought_by_owner === undefined) {
+          sets.push('bought_qty = ?', 'bought_by_owner = ?');
+          vals.push(existingQty, 1);
+        }
       }
       if (body.bought_location !== undefined) {
         sets.push('bought_location = ?');
@@ -2677,7 +2713,10 @@ function buildUnifiedProducts(checklists) {
     }
   }
   return Array.from(groups.values()).map(g => {
-    const availBought = Math.min(g.total_qty, g.bought_qty + g.delegated_qty_bought);
+    const availBought = Math.min(
+      g.total_qty,
+      Math.max(g.bought_qty + g.delegated_qty_bought, g.loaded_qty),
+    );
     const remainingToBuy = Math.max(0, g.total_qty - availBought);
     const remainingToLoad = Math.max(0, g.total_qty - g.loaded_qty);
     const loadedPercent =

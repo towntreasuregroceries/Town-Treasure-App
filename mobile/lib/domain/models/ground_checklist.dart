@@ -70,16 +70,18 @@ class GroundChecklistItem {
   bool get hasDelegatedPurchase =>
       delegatedToWorker && delegatedAmountSpent > 0;
 
+  double get effectiveLoadedQty =>
+      (loadedQty > 0 ? loadedQty : (loadedByWorker ? qty : 0.0)).clamp(0.0, qty);
+
   double get effectiveBoughtQty {
     final ownerPart = boughtQty > 0 ? boughtQty : (boughtByOwner ? qty : 0.0);
     final workerPart = hasDelegatedPurchase
         ? (delegatedQtyBought > 0 ? delegatedQtyBought : qty)
         : 0.0;
-    return (ownerPart + workerPart).clamp(0.0, qty);
+    final sum = (ownerPart + workerPart).clamp(0.0, qty);
+    final loadedPart = effectiveLoadedQty;
+    return sum >= loadedPart ? sum : loadedPart;
   }
-
-  double get effectiveLoadedQty =>
-      (loadedQty > 0 ? loadedQty : (loadedByWorker ? qty : 0.0)).clamp(0.0, qty);
 
   int get loadedPercent =>
       qty > 0 ? ((effectiveLoadedQty / qty) * 100).round().clamp(0, 100) : 0;
@@ -273,8 +275,11 @@ class UnifiedProductChecklist {
   final List<String> itemIds;
   final List<UnifiedProductAllocation> breakdown;
 
-  double get availableBoughtQty =>
-      (boughtQty + delegatedQtyBought).clamp(0.0, totalQty);
+  double get availableBoughtQty {
+    final sum = (boughtQty + delegatedQtyBought).clamp(0.0, totalQty);
+    final loaded = loadedQty.clamp(0.0, totalQty);
+    return sum >= loaded ? sum : loaded;
+  }
 
   String formatQty(double v) =>
       v % 1 == 0 ? v.toInt().toString() : v.toStringAsFixed(1);

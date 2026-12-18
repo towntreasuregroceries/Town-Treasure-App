@@ -67,16 +67,19 @@ class GroundChecklistSheet extends StatefulWidget {
 class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
   GroundChecklist? _checklist;
   bool _initialLoading = true;
+  bool _alreadyCompleted = false;
+  int _loadSeq = 0;
   final Set<String> _pendingKeys = <String>{};
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _loadOrSync();
+    _loadInitial();
   }
 
-  Future<void> _loadOrSync({String? actionKey}) async {
+  Future<void> _loadInitial({bool reopen = false, String? actionKey}) async {
+    final seq = ++_loadSeq;
     if (actionKey != null) {
       setState(() => _pendingKeys.add(actionKey));
     } else if (_checklist == null) {
@@ -86,15 +89,19 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
       });
     }
     try {
-      final list = await widget.service.syncInvoiceChecklist(widget.invoice);
-      if (!mounted) return;
+      final list = await widget.service.syncInvoiceChecklist(
+        widget.invoice,
+        reopen: reopen,
+      );
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _checklist = list;
+        _alreadyCompleted = list == null;
         _initialLoading = false;
         _error = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _initialLoading = false;
         if (_checklist == null) {
@@ -114,12 +121,42 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
     }
   }
 
+  Future<void> _refreshOnly({String? actionKey}) async {
+    final current = _checklist;
+    if (current == null) {
+      await _loadInitial(actionKey: actionKey);
+      return;
+    }
+    final seq = ++_loadSeq;
+    if (actionKey != null) {
+      setState(() => _pendingKeys.add(actionKey));
+    }
+    try {
+      final list = await widget.service.getOwnerChecklist(current.id);
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _checklist = list;
+        _alreadyCompleted = list == null;
+        _error = null;
+      });
+    } catch (e) {
+      if (mounted && actionKey != null) {
+        _showSnack(UserFriendlyError.format(e, fallback: 'Refresh failed.'));
+      }
+    } finally {
+      if (mounted && actionKey != null) {
+        setState(() => _pendingKeys.remove(actionKey));
+      }
+    }
+  }
+
   Future<void> _runItemAction(String key, Future<void> Function() task) async {
     if (_pendingKeys.contains(key)) return;
+    _loadSeq++; // Invalidate any older in-flight GET before starting mutation.
     setState(() => _pendingKeys.add(key));
     try {
       await task();
-      await _loadOrSync();
+      await _refreshOnly();
     } catch (e) {
       _showSnack(UserFriendlyError.format(e, fallback: 'Update failed.'));
     } finally {
@@ -467,7 +504,7 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
                   tooltip: 'Refresh',
                   onPressed: _pendingKeys.contains('refresh')
                       ? null
-                      : () => _loadOrSync(actionKey: 'refresh'),
+                      : () => _refreshOnly(actionKey: 'refresh'),
                   icon: _inlineBtnIcon(
                     _pendingKeys.contains('refresh'),
                     const Icon(Icons.refresh),
@@ -510,17 +547,60 @@ class _GroundChecklistSheetState extends State<GroundChecklistSheet> {
                               Text(_error!, textAlign: TextAlign.center),
                               const SizedBox(height: 10),
                               OutlinedButton(
-                                onPressed: () => _loadOrSync(actionKey: 'refresh'),
+                                onPressed: () => _loadInitial(actionKey: 'refresh'),
                                 child: const Text('Retry'),
                               ),
                             ],
                           ),
                         )
-                      : ListView.separated(
-                          itemCount: checklist?.items.length ?? 0,
+                      : _alreadyCompleted || checklist == null
+                          ? Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.verified_outlined,
+                                    size: 54,
+                                    color: AppTheme.forestGreen,
+                                  ),
+                                  const SizedBox(height: 10),
+                                  const Text(
+                                    'Checklist Already Confirmed & Cleared',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'Workers no longer see this invoice.',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: AppTheme.slateMuted,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  OutlinedButton.icon(
+                                    onPressed: _pendingKeys.contains('reopen')
+                                        ? null
+                                        : () => _loadInitial(
+                                              reopen: true,
+                                              actionKey: 'reopen',
+                                            ),
+                                    icon: _inlineBtnIcon(
+                                      _pendingKeys.contains('reopen'),
+                                      const Icon(Icons.refresh, size: 16),
+                                    ),
+                                    label: const Text('Reopen Checklist'),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : ListView.separated(
+                          itemCount: checklist.items.length,
                           separatorBuilder: (_, _) => const SizedBox(height: 8),
                           itemBuilder: (_, idx) {
-                            final item = checklist!.items[idx];
+                            final item = checklist.items[idx];
                             final bKey = 'bought:${item.id}';
                             final dKey = 'deleg:${item.id}';
                             final nKey = 'note:${item.id}';
@@ -882,6 +962,7 @@ class _GroundChecklistMonitorSheetState
   List<UnifiedProductChecklist> _unified = const [];
   bool _initialLoading = true;
   bool _showUnified = true;
+  int _loadSeq = 0;
   final Set<String> _pendingKeys = <String>{};
   String? _error;
 
@@ -892,6 +973,7 @@ class _GroundChecklistMonitorSheetState
   }
 
   Future<void> _load({String? actionKey}) async {
+    final seq = ++_loadSeq;
     if (actionKey != null) {
       setState(() => _pendingKeys.add(actionKey));
     } else if (_lists.isEmpty && _unified.isEmpty) {
@@ -902,7 +984,7 @@ class _GroundChecklistMonitorSheetState
     }
     try {
       final board = await widget.service.listOwnerBoard();
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _lists = board.checklists;
         _unified = board.unified;
@@ -910,7 +992,7 @@ class _GroundChecklistMonitorSheetState
         _error = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _initialLoading = false;
         if (_lists.isEmpty && _unified.isEmpty) {
@@ -932,6 +1014,7 @@ class _GroundChecklistMonitorSheetState
     Future<void> Function() task,
   ) async {
     if (_pendingKeys.contains(key)) return;
+    _loadSeq++; // Discard any stale GET still in flight.
     setState(() => _pendingKeys.add(key));
     try {
       await task();
@@ -1451,7 +1534,25 @@ class _GroundChecklistMonitorSheetState
               '${c.delegatedSpentTotal > 0 ? ' · Delegated: KSh ${c.delegatedSpentTotal.toStringAsFixed(0)}' : ''}',
               style: const TextStyle(fontSize: 12),
             ),
-            trailing: const Icon(Icons.chevron_right),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton.icon(
+                  onPressed: _pendingKeys.contains('clear:${c.id}')
+                      ? null
+                      : () => _runUnifiedAction(
+                            'clear:${c.id}',
+                            () => widget.service.confirmChecklistDone(c.id),
+                          ),
+                  icon: _inlineBtnIcon(
+                    _pendingKeys.contains('clear:${c.id}'),
+                    const Icon(Icons.check_circle_outline, size: 16),
+                  ),
+                  label: const Text('Clear'),
+                ),
+                const Icon(Icons.chevron_right),
+              ],
+            ),
             onTap: inv == null
                 ? null
                 : () async {

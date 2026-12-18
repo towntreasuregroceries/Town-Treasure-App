@@ -65,6 +65,7 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
   List<UnifiedProductChecklist> _unified = const [];
   bool _initialLoading = true;
   bool _showUnified = true;
+  int _loadSeq = 0;
   final Set<String> _pendingKeys = <String>{};
   String? _error;
   Timer? _pollTimer;
@@ -200,6 +201,7 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
 
   Future<void> _refreshChecklists({bool silent = false, String? actionKey}) async {
     if (_inviteToken.isEmpty) return;
+    final seq = ++_loadSeq;
     if (actionKey != null) {
       setState(() => _pendingKeys.add(actionKey));
     } else if (!silent && _checklists.isEmpty && _unified.isEmpty) {
@@ -211,7 +213,7 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
     try {
       final res =
           await widget.checklistService.workerListChecklists(_inviteToken);
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _ownerName = res.ownerName;
         _checklists = res.checklists;
@@ -220,7 +222,7 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
         _error = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       if (!silent) {
         setState(() {
           _initialLoading = false;
@@ -241,6 +243,7 @@ class _WorkerPortalScreenState extends State<WorkerPortalScreen> {
 
   Future<void> _runAction(String key, Future<void> Function() task) async {
     if (_pendingKeys.contains(key)) return;
+    _loadSeq++; // Discard any older poll response still in flight.
     setState(() => _pendingKeys.add(key));
     try {
       await task();

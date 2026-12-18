@@ -104,7 +104,10 @@ class GroundChecklistService {
   Future<List<GroundChecklist>> listOwnerChecklists() async =>
       (await listOwnerBoard()).checklists;
 
-  Future<GroundChecklist> syncInvoiceChecklist(Invoice invoice) async {
+  Future<GroundChecklist?> syncInvoiceChecklist(
+    Invoice invoice, {
+    bool reopen = false,
+  }) async {
     final token = await _requireAccessToken();
     final res = await _http
         .post(
@@ -115,6 +118,7 @@ class GroundChecklistService {
             'invoice_number': invoice.number,
             'restaurant_name': invoice.restaurantName,
             'invoice_date': invoice.date,
+            if (reopen) 'reopen': true,
             'items': invoice.items
                 .map((it) => {
                       'item_name': it.desc,
@@ -126,6 +130,24 @@ class GroundChecklistService {
         )
         .timeout(const Duration(seconds: 25));
     final data = _decode(res, 'Could not sync invoice checklist');
+    if (data['already_completed'] == true || data['checklist'] == null) {
+      return null;
+    }
+    return GroundChecklist.fromJson(
+      Map<String, dynamic>.from(data['checklist'] as Map),
+    );
+  }
+
+  Future<GroundChecklist?> getOwnerChecklist(String checklistId) async {
+    final token = await _requireAccessToken();
+    final res = await _http
+        .get(
+          _uri('/checklists/${Uri.encodeComponent(checklistId)}'),
+          headers: _headers(bearerToken: token),
+        )
+        .timeout(const Duration(seconds: 25));
+    final data = _decode(res, 'Could not load checklist');
+    if (data['checklist'] == null) return null;
     return GroundChecklist.fromJson(
       Map<String, dynamic>.from(data['checklist'] as Map),
     );
