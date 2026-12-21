@@ -807,11 +807,14 @@ class InvoicesViewModel extends ChangeNotifier {
           message: 'Item prices cannot be negative.',
         );
       }
+      final correctedDesc = ProduceSpellCorrector.autoCorrectProductName(desc);
       cleanedItems.add(
         InvoiceLineItem(
-          desc: desc,
+          desc: correctedDesc.isNotEmpty ? correctedDesc : desc,
           qty: row.qty,
-          unit: InvoiceFormatters.normalizeUnit(row.unit),
+          unit: ProduceSpellCorrector.canonicalUnit(
+            InvoiceFormatters.normalizeUnit(row.unit),
+          ),
           buyPrice: row.buyPrice,
           sellPrice: row.sellPrice,
           total: row.qty * row.sellPrice,
@@ -980,7 +983,7 @@ class InvoicesViewModel extends ChangeNotifier {
         deliveryCost: _deliveryCost,
         otherCost: _otherCost,
         profit: calcSell - calcBuy - _deliveryCost - _otherCost,
-        notes: _notes.trim(),
+        notes: ProduceSpellCorrector.autoCorrectNoteText(_notes.trim()),
         status: nextStatus,
         paidDate: existingRecord?.paidDate,
         createdAt: createdAt,

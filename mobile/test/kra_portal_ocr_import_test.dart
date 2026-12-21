@@ -585,8 +585,8 @@ Receipt Signature IUAO-376W-1OYS-Z7CB
       expect(parsed.receiptSignature, 'S7FE-SBE7-RLKT-OCOC');
     });
 
-    test('LatestUpdateNotes reflects Update #22 without internal vendor strings', () {
-      expect(LatestUpdateNotes.updateId, '1.2.19-u22');
+    test('LatestUpdateNotes reflects Update #23 without internal vendor strings', () {
+      expect(LatestUpdateNotes.updateId, '1.2.19-u23');
       expect(LatestUpdateNotes.highlights.length, 4);
       final combined = [
         LatestUpdateNotes.versionLabel,

@@ -1602,7 +1602,7 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
         }
 
         if (body.action === 'update_unified_note') {
-          const note = cleanText(body.worker_note ?? '', 400);
+          const note = autoCorrectNoteText(cleanText(body.worker_note ?? '', 400));
           for (const r of rows) {
             await env.DB.prepare(
               'UPDATE ground_checklist_items SET worker_note = ?, worker_note_by = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?',
@@ -1752,7 +1752,7 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
 
       if (body.action === 'report_shortage') {
         const sQty = Math.max(0, Number(body.shortage_qty) || 0);
-        const sNote = cleanText(body.shortage_note ?? '', 300);
+        const sNote = autoCorrectNoteText(cleanText(body.shortage_note ?? '', 300));
         await env.DB.prepare(
           `UPDATE ground_checklist_items
            SET shortage_qty = ?, shortage_note = ?, updated_at = ?
@@ -1768,7 +1768,7 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
       }
 
       if (body.action === 'update_note') {
-        const note = cleanText(body.worker_note ?? '', 400);
+        const note = autoCorrectNoteText(cleanText(body.worker_note ?? '', 400));
         await env.DB.prepare(
           'UPDATE ground_checklist_items SET worker_note = ?, worker_note_by = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?',
         )
@@ -2267,7 +2267,7 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
     }
 
     if (body.owner_note !== undefined) {
-      const note = cleanText(body.owner_note ?? '', 400);
+      const note = autoCorrectNoteText(cleanText(body.owner_note ?? '', 400));
       for (const r of rows) {
         await env.DB.prepare(
           'UPDATE ground_checklist_items SET owner_note = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?',
@@ -2341,8 +2341,8 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
       .all();
     const prevByName = new Map();
     for (const r of prevItemsRes.results || []) {
-      const k = String(r.item_name || '').trim().toLowerCase();
-      if (!prevByName.has(k)) prevByName.set(k, r);
+      const k = canonicalProduceKey(String(r.item_name || ''));
+      if (k && !prevByName.has(k)) prevByName.set(k, r);
     }
 
     await env.DB.prepare(
@@ -2353,11 +2353,12 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
 
     for (let i = 0; i < rawItems.length; i++) {
       const it = rawItems[i] || {};
-      const itemName = cleanText(it.item_name ?? it.desc ?? '', 120, true);
-      if (!itemName) continue;
+      const rawItemName = cleanText(it.item_name ?? it.desc ?? '', 120, true);
+      if (!rawItemName) continue;
+      const itemName = autoCorrectProductName(rawItemName);
       const qty = Number(it.qty) > 0 ? Number(it.qty) : 1;
-      const unit = cleanText(it.unit ?? 'kgs', 32, true) || 'kgs';
-      const prev = prevByName.get(itemName.toLowerCase());
+      const unit = canonicalProduceUnit(cleanText(it.unit ?? 'kgs', 32, true) || 'kgs');
+      const prev = prevByName.get(canonicalProduceKey(itemName));
       const itemId = prev?.id || `chkitem_${invoiceId}_${i}`;
 
       await env.DB.prepare(
@@ -2533,7 +2534,7 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
       }
       if (body.owner_note !== undefined) {
         sets.push('owner_note = ?');
-        vals.push(cleanText(body.owner_note ?? '', 400));
+        vals.push(autoCorrectNoteText(cleanText(body.owner_note ?? '', 400)));
       }
       if (typeof body.unified_retired === 'boolean') {
         sets.push('unified_retired = ?');
@@ -2553,7 +2554,7 @@ export async function handleApiRequest(request, env, _ctx, fetchImpl = fetch) {
       }
       if (body.shortage_note !== undefined) {
         sets.push('shortage_note = ?');
-        vals.push(cleanText(body.shortage_note ?? '', 300));
+        vals.push(autoCorrectNoteText(cleanText(body.shortage_note ?? '', 300)));
       }
 
       vals.push(itemId, userId);
@@ -2652,20 +2653,328 @@ function rowToChecklistItemDto(r) {
   };
 }
 
+const PRODUCE_DISPLAY_NAMES = {
+  tomatoes: 'Tomatoes',
+  'cherry tomatoes': 'Cherry Tomatoes',
+  potatoes: 'Potatoes',
+  'sweet potatoes': 'Sweet Potatoes',
+  capsicum: 'Capsicum',
+  coriander: 'Coriander',
+  'sukuma wiki': 'Sukuma Wiki',
+  'red onions': 'Red Onions',
+  'white onions': 'White Onions',
+  'spring onions': 'Spring Onions',
+  onions: 'Onions',
+  spinach: 'Spinach',
+  cucumbers: 'Cucumbers',
+  mushrooms: 'Mushrooms',
+  garlic: 'Garlic',
+  ginger: 'Ginger',
+  mint: 'Mint',
+  zucchini: 'Zucchini',
+  carrots: 'Carrots',
+  cabbage: 'Cabbage',
+  avocado: 'Avocado',
+  mangoes: 'Mangoes',
+  bananas: 'Bananas',
+  oranges: 'Oranges',
+  lemons: 'Lemons',
+  limes: 'Limes',
+  watermelons: 'Watermelons',
+  pineapples: 'Pineapples',
+  eggplant: 'Eggplant',
+  chilies: 'Chilies',
+  managu: 'Managu',
+  terere: 'Terere',
+  kunde: 'Kunde',
+  broccoli: 'Broccoli',
+  cauliflower: 'Cauliflower',
+  lettuce: 'Lettuce',
+  beetroot: 'Beetroot',
+  pumpkin: 'Pumpkin',
+  butternut: 'Butternut',
+  leeks: 'Leeks',
+  celery: 'Celery',
+  parsley: 'Parsley',
+  rosemary: 'Rosemary',
+  thyme: 'Thyme',
+  basil: 'Basil',
+  'french beans': 'French Beans',
+  'green beans': 'Green Beans',
+  peas: 'Peas',
+  'snow peas': 'Snow Peas',
+  'passion fruit': 'Passion Fruit',
+  pawpaw: 'Pawpaw',
+  apples: 'Apples',
+  grapes: 'Grapes',
+  strawberries: 'Strawberries',
+  maize: 'Maize',
+  'sweet corn': 'Sweet Corn',
+};
+
+const PRODUCE_ALIASES = {
+  'roma tomatoes': 'tomatoes',
+  'roma tomato': 'tomatoes',
+  'cooking tomatoes': 'tomatoes',
+  'cooking tomato': 'tomatoes',
+  'salad tomatoes': 'tomatoes',
+  'local tomatoes': 'tomatoes',
+  'fresh tomatoes': 'tomatoes',
+  tomato: 'tomatoes',
+  tomatos: 'tomatoes',
+  tamato: 'tomatoes',
+  tamatoes: 'tomatoes',
+  tomatoe: 'tomatoes',
+  'cherry tomato': 'cherry tomatoes',
+  'shangi potatoes': 'potatoes',
+  'shangi potato': 'potatoes',
+  'irish potatoes': 'potatoes',
+  'irish potato': 'potatoes',
+  'sweet potato': 'sweet potatoes',
+  potato: 'potatoes',
+  potatos: 'potatoes',
+  patato: 'potatoes',
+  patatoes: 'potatoes',
+  pottato: 'potatoes',
+  pottatoes: 'potatoes',
+  potatoe: 'potatoes',
+  waru: 'potatoes',
+  warus: 'potatoes',
+  hoho: 'capsicum',
+  hohos: 'capsicum',
+  capscum: 'capsicum',
+  capsicm: 'capsicum',
+  capsicums: 'capsicum',
+  'bell pepper': 'capsicum',
+  'bell peppers': 'capsicum',
+  'green capsicum': 'capsicum',
+  'green capsicums': 'capsicum',
+  'red capsicum': 'capsicum',
+  'yellow capsicum': 'capsicum',
+  dhania: 'coriander',
+  dania: 'coriander',
+  cilantro: 'coriander',
+  corriander: 'coriander',
+  coriandar: 'coriander',
+  sukuma: 'sukuma wiki',
+  sukumawiki: 'sukuma wiki',
+  skuma: 'sukuma wiki',
+  'collard greens': 'sukuma wiki',
+  'red onion': 'red onions',
+  'bombay onion': 'red onions',
+  'bombay onions': 'red onions',
+  'bulb onion': 'red onions',
+  'bulb onions': 'red onions',
+  'white onion': 'white onions',
+  'spring onion': 'spring onions',
+  onion: 'onions',
+  onoin: 'onions',
+  onoins: 'onions',
+  'baby spinach': 'spinach',
+  'fresh spinach': 'spinach',
+  spinch: 'spinach',
+  cucumber: 'cucumbers',
+  'english cucumber': 'cucumbers',
+  cucmber: 'cucumbers',
+  mushroom: 'mushrooms',
+  'button mushroom': 'mushrooms',
+  mushrom: 'mushrooms',
+  galic: 'garlic',
+  garlc: 'garlic',
+  gingr: 'ginger',
+  courgette: 'zucchini',
+  courgettes: 'zucchini',
+  zuccini: 'zucchini',
+  zuchini: 'zucchini',
+  carrot: 'carrots',
+  carot: 'carrots',
+  carots: 'carrots',
+  cabage: 'cabbage',
+  cabbages: 'cabbage',
+  avacado: 'avocado',
+  avocados: 'avocado',
+  mango: 'mangoes',
+  mangos: 'mangoes',
+  banana: 'bananas',
+  banna: 'bananas',
+  bannas: 'bananas',
+  orange: 'oranges',
+  lemon: 'lemons',
+  lime: 'limes',
+  watermelon: 'watermelons',
+  watrmelon: 'watermelons',
+  pineapple: 'pineapples',
+  pineaple: 'pineapples',
+  brinjal: 'eggplant',
+  aubergine: 'eggplant',
+  chilli: 'chilies',
+  chili: 'chilies',
+  chillies: 'chilies',
+  brocoli: 'broccoli',
+  cauliflour: 'cauliflower',
+  letuce: 'lettuce',
+  buternut: 'butternut',
+  pumkin: 'pumpkin',
+  leek: 'leeks',
+  celry: 'celery',
+  parsly: 'parsley',
+  'french bean': 'french beans',
+  'green bean': 'green beans',
+  'snow pea': 'snow peas',
+  passion: 'passion fruit',
+  papaya: 'pawpaw',
+  apple: 'apples',
+  grape: 'grapes',
+  strawberry: 'strawberries',
+};
+
+const NON_PLURAL_S = new Set([
+  'peas', 'beans', 'greens', 'oats', 'lettuce', 'asparagus', 'citrus', 'hummus', 'lemongrass', 'watercress',
+]);
+
+const PRODUCE_UNIT_MAP = {
+  kg: 'kgs', kgs: 'kgs', kilo: 'kgs', kilos: 'kgs', kilogram: 'kgs', kilograms: 'kgs',
+  bag: 'bags', bags: 'bags', sack: 'bags', sacks: 'bags',
+  crate: 'crates', crates: 'crates',
+  bunch: 'bunches', bunches: 'bunches',
+  pc: 'pcs', pcs: 'pcs', piece: 'pcs', pieces: 'pcs',
+  head: 'heads', heads: 'heads',
+  pnt: 'pnts', pnts: 'pnts', punnet: 'pnts', punnets: 'pnts',
+  tray: 'trays', trays: 'trays',
+  box: 'boxes', boxes: 'boxes',
+  litre: 'litres', litres: 'litres', liter: 'litres', liters: 'litres', l: 'litres', ltr: 'litres',
+  bundle: 'bundles', bundles: 'bundles',
+  dozen: 'dozen', doz: 'dozen',
+};
+
+const NOTE_WORD_CORRECTIONS = {
+  potatos: 'potatoes', patato: 'potato', patatoes: 'potatoes', pottato: 'potato', pottatoes: 'potatoes', potatoe: 'potato',
+  tomatos: 'tomatoes', tamato: 'tomato', tamatoes: 'tomatoes', tomatoe: 'tomato',
+  onoin: 'onion', onoins: 'onions', cabage: 'cabbage', cabages: 'cabbages', carot: 'carrot', carots: 'carrots',
+  spinch: 'spinach', corriander: 'coriander', capscum: 'capsicum', avacado: 'avocado',
+  banna: 'banana', bannas: 'bananas', pineaple: 'pineapple', cucmber: 'cucumber',
+  brocoli: 'broccoli', cauliflour: 'cauliflower', zuccini: 'zucchini', mushrom: 'mushroom',
+  garlc: 'garlic', gingr: 'ginger', watrmelon: 'watermelon', letuce: 'lettuce', buternut: 'butternut',
+  delivry: 'delivery', delivary: 'delivery', loding: 'loading', lodng: 'loading', repackd: 'repacked',
+  shortge: 'shortage', receved: 'received', recieved: 'received', supplir: 'supplier',
+  resturant: 'restaurant', restuarant: 'restaurant', invoce: 'invoice', cheklist: 'checklist',
+  mornng: 'morning', tomorow: 'tomorrow', balnce: 'balance', quantty: 'quantity',
+  avaiable: 'available', paymnt: 'payment', trasport: 'transport', marikt: 'Marikiti', wakulma: 'Wakulima',
+};
+
+function stemWord(word) {
+  if (word.length < 4 || NON_PLURAL_S.has(word)) return word;
+  if (word.endsWith('ies') && word.length > 4) return `${word.slice(0, -3)}y`;
+  if (word.endsWith('oes') && word.length > 4) return word.slice(0, -2);
+  if (word.endsWith('ches') || word.endsWith('shes') || word.endsWith('xes') || word.endsWith('zes')) {
+    return word.slice(0, -2);
+  }
+  if (word.endsWith('s') && !word.endsWith('ss') && !word.endsWith('us') && !word.endsWith('is')) {
+    return word.slice(0, -1);
+  }
+  return word;
+}
+
+function levenshteinDist(a, b) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  const curr = new Array(b.length + 1).fill(0);
+  for (let i = 0; i < a.length; i++) {
+    curr[0] = i + 1;
+    for (let j = 0; j < b.length; j++) {
+      const cost = a.charCodeAt(i) === b.charCodeAt(j) ? 0 : 1;
+      curr[j + 1] = Math.min(prev[j + 1] + 1, curr[j] + 1, prev[j] + cost);
+    }
+    for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+  }
+  return prev[b.length];
+}
+
+function canonicalProduceUnit(rawUnit) {
+  const clean = String(rawUnit || 'kgs').trim().toLowerCase();
+  return PRODUCE_UNIT_MAP[clean] || clean || 'kgs';
+}
+
+function canonicalProduceKey(raw) {
+  const clean = String(raw || '')
+    .toLowerCase()
+    .replace(/\(.*?\)/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return '';
+  if (PRODUCE_ALIASES[clean]) return PRODUCE_ALIASES[clean];
+  if (PRODUCE_DISPLAY_NAMES[clean]) return clean;
+
+  const stemmed = clean.split(' ').map(stemWord).join(' ').trim();
+  if (PRODUCE_ALIASES[stemmed]) return PRODUCE_ALIASES[stemmed];
+  if (PRODUCE_DISPLAY_NAMES[stemmed]) return stemmed;
+
+  if (clean.length >= 4) {
+    const maxDist = clean.length <= 6 ? 1 : 2;
+    let bestKey = null;
+    let bestDist = maxDist + 1;
+    for (const [k, mapped] of Object.entries(PRODUCE_ALIASES)) {
+      if (Math.abs(k.length - clean.length) > maxDist) continue;
+      const d = levenshteinDist(clean, k);
+      if (d <= maxDist && d < bestDist) {
+        bestDist = d;
+        bestKey = mapped;
+      }
+    }
+    for (const k of Object.keys(PRODUCE_DISPLAY_NAMES)) {
+      if (Math.abs(k.length - clean.length) > maxDist) continue;
+      const d = levenshteinDist(clean, k);
+      if (d <= maxDist && d < bestDist) {
+        bestDist = d;
+        bestKey = k;
+      }
+    }
+    if (bestKey) return bestKey;
+  }
+  return stemmed || clean;
+}
+
+function autoCorrectProductName(raw) {
+  const trimmed = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (!trimmed) return '';
+  const key = canonicalProduceKey(trimmed);
+  if (PRODUCE_DISPLAY_NAMES[key]) return PRODUCE_DISPLAY_NAMES[key];
+  return trimmed
+    .split(' ')
+    .map(w => (w.length > 1 && w === w.toUpperCase() ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(' ');
+}
+
+function autoCorrectNoteText(text) {
+  if (!text || !String(text).trim()) return String(text || '');
+  return String(text).replace(/\b[A-Za-z]{4,}\b/g, word => {
+    const fix = NOTE_WORD_CORRECTIONS[word.toLowerCase()];
+    if (!fix) return word;
+    if (word === word.toUpperCase()) return fix.toUpperCase();
+    if (word[0] === word[0].toUpperCase() && fix[0] === fix[0].toLowerCase()) {
+      return fix[0].toUpperCase() + fix.slice(1);
+    }
+    return fix;
+  });
+}
+
 function buildUnifiedProducts(checklists) {
   const groups = new Map();
   for (const c of checklists) {
     for (const it of c.items || []) {
       if (it.unified_retired) continue;
-      const normName = String(it.item_name || '').trim().toLowerCase();
-      const normUnit = String(it.unit || 'kgs').trim().toLowerCase();
-      const key = `${normName}::${normUnit}`;
+      const canonKey = canonicalProduceKey(it.item_name);
+      const normUnit = canonicalProduceUnit(it.unit);
+      const key = `${canonKey}::${normUnit}`;
       let g = groups.get(key);
       if (!g) {
         g = {
           key,
-          item_name: it.item_name,
-          unit: it.unit || 'kgs',
+          item_name: autoCorrectProductName(it.item_name),
+          unit: normUnit,
           total_qty: 0,
           bought_qty: 0,
           delegated_qty_bought: 0,

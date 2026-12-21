@@ -9,6 +9,7 @@ export 'invoice_line_item.dart';
 export 'kra_tax.dart';
 export 'personal_document.dart';
 export 'price_list.dart';
+export 'produce_spell_corrector.dart';
 export 'record_action.dart';
 export 'recurring_expense.dart';
 export 'repayment.dart';

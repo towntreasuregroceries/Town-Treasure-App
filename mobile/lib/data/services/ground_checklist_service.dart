@@ -119,13 +119,19 @@ class GroundChecklistService {
             'restaurant_name': invoice.restaurantName,
             'invoice_date': invoice.date,
             if (reopen) 'reopen': true,
-            'items': invoice.items
-                .map((it) => {
-                      'item_name': it.desc,
-                      'qty': it.qty,
-                      'unit': it.unit,
-                    })
-                .toList(),
+            'items': invoice.items.map((it) {
+              final normalizedName =
+                  ProduceSpellCorrector.autoCorrectProductName(it.desc);
+              final normalizedUnit =
+                  ProduceSpellCorrector.canonicalUnit(it.unit);
+              return {
+                'item_name': normalizedName.isNotEmpty
+                    ? normalizedName
+                    : it.desc,
+                'qty': it.qty,
+                'unit': normalizedUnit,
+              };
+            }).toList(),
           }),
         )
         .timeout(const Duration(seconds: 25));
@@ -180,12 +186,16 @@ class GroundChecklistService {
       'applied_to_invoice_cost': ?appliedToInvoiceCost,
       'loaded_by_worker': ?loadedByWorker,
       'loaded_qty': ?loadedQty,
-      'owner_note': ?ownerNote,
+      'owner_note': ownerNote != null
+          ? ProduceSpellCorrector.autoCorrectNoteText(ownerNote)
+          : null,
       'unified_retired': ?unifiedRetired,
       'repacked': ?repacked,
       'shortage_qty': ?shortageQty,
-      'shortage_note': ?shortageNote,
-    };
+      'shortage_note': shortageNote != null
+          ? ProduceSpellCorrector.autoCorrectNoteText(shortageNote)
+          : null,
+    }..removeWhere((_, v) => v == null);
     final res = await _http
         .patch(
           _uri(
@@ -221,9 +231,11 @@ class GroundChecklistService {
       'delegated_to_worker': ?delegatedToWorker,
       'loaded_by_worker': ?loadedByWorker,
       'loaded_qty': ?loadedQty,
-      'owner_note': ?ownerNote,
+      'owner_note': ownerNote != null
+          ? ProduceSpellCorrector.autoCorrectNoteText(ownerNote)
+          : null,
       'unified_retired': ?unifiedRetired,
-    };
+    }..removeWhere((_, v) => v == null);
     final res = await _http
         .post(
           _uri('/checklists/unified/update'),
@@ -416,7 +428,7 @@ class GroundChecklistService {
             'invite_token': inviteToken.trim(),
             'item_id': itemId,
             'worker_name': workerName.trim(),
-            'worker_note': note.trim(),
+            'worker_note': ProduceSpellCorrector.autoCorrectNoteText(note.trim()),
           }),
         )
         .timeout(const Duration(seconds: 25));
@@ -438,7 +450,7 @@ class GroundChecklistService {
             'invite_token': inviteToken.trim(),
             'item_ids': itemIds,
             'worker_name': workerName.trim(),
-            'worker_note': note.trim(),
+            'worker_note': ProduceSpellCorrector.autoCorrectNoteText(note.trim()),
           }),
         )
         .timeout(const Duration(seconds: 25));
@@ -484,7 +496,7 @@ class GroundChecklistService {
             'item_id': itemId,
             'worker_name': workerName.trim(),
             'shortage_qty': shortageQty,
-            'shortage_note': shortageNote.trim(),
+            'shortage_note': ProduceSpellCorrector.autoCorrectNoteText(shortageNote.trim()),
           }),
         )
         .timeout(const Duration(seconds: 25));

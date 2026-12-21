@@ -963,6 +963,8 @@ class _CompactLineItemRowState extends State<_CompactLineItemRow> {
   late final TextEditingController _qtyCtrl;
   late final TextEditingController _buyCtrl;
   late final TextEditingController _sellCtrl;
+  late final FocusNode _descFocus;
+  String? _descSuggestion;
 
   @override
   void initState() {
@@ -975,6 +977,24 @@ class _CompactLineItemRowState extends State<_CompactLineItemRow> {
     _sellCtrl = TextEditingController(
       text: widget.item.sellPrice > 0 ? _fmtVal(widget.item.sellPrice) : '',
     );
+    _descFocus = FocusNode()
+      ..addListener(() {
+        if (!_descFocus.hasFocus) {
+          _applyAutoCorrect();
+        }
+      });
+  }
+
+  void _applyAutoCorrect() {
+    final corrected = ProduceSpellCorrector.autoCorrectProductName(_descCtrl.text);
+    if (corrected.isNotEmpty && corrected != _descCtrl.text) {
+      _descCtrl.text = corrected;
+      _descCtrl.selection = TextSelection.collapsed(offset: corrected.length);
+      widget.onChanged(desc: corrected);
+    }
+    if (_descSuggestion != null && mounted) {
+      setState(() => _descSuggestion = null);
+    }
   }
 
   String _fmtVal(double v) =>
@@ -982,6 +1002,7 @@ class _CompactLineItemRowState extends State<_CompactLineItemRow> {
 
   @override
   void dispose() {
+    _descFocus.dispose();
     _descCtrl.dispose();
     _qtyCtrl.dispose();
     _buyCtrl.dispose();
@@ -1031,23 +1052,51 @@ class _CompactLineItemRowState extends State<_CompactLineItemRow> {
               ),
               const SizedBox(width: 6),
               Expanded(
-                child: TextFormField(
-                  controller: _descCtrl,
-                  textCapitalization: TextCapitalization.words,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    hintText: 'Produce description *',
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 5,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextFormField(
+                      controller: _descCtrl,
+                      focusNode: _descFocus,
+                      textCapitalization: TextCapitalization.words,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        hintText: 'Produce description *',
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        border: UnderlineInputBorder(),
+                      ),
+                      onEditingComplete: _applyAutoCorrect,
+                      onChanged: (v) {
+                        widget.onChanged(desc: v);
+                        final sug = ProduceSpellCorrector.suggestProductCorrection(v);
+                        if (sug != _descSuggestion && mounted) {
+                          setState(() => _descSuggestion = sug);
+                        }
+                      },
                     ),
-                    border: UnderlineInputBorder(),
-                  ),
-                  onChanged: (v) => widget.onChanged(desc: v),
+                    if (_descSuggestion != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2, left: 6),
+                        child: InkWell(
+                          onTap: _applyAutoCorrect,
+                          child: Text(
+                            'Auto-correct: $_descSuggestion',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.forestGreen,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               const SizedBox(width: 6),
@@ -1206,6 +1255,8 @@ class _LineItemEditorCardState extends State<_LineItemEditorCard> {
   late final TextEditingController _qtyCtrl;
   late final TextEditingController _buyCtrl;
   late final TextEditingController _sellCtrl;
+  late final FocusNode _descFocus;
+  String? _descSuggestion;
 
   @override
   void initState() {
@@ -1218,6 +1269,24 @@ class _LineItemEditorCardState extends State<_LineItemEditorCard> {
     _sellCtrl = TextEditingController(
       text: widget.item.sellPrice > 0 ? _fmtVal(widget.item.sellPrice) : '',
     );
+    _descFocus = FocusNode()
+      ..addListener(() {
+        if (!_descFocus.hasFocus) {
+          _applyAutoCorrect();
+        }
+      });
+  }
+
+  void _applyAutoCorrect() {
+    final corrected = ProduceSpellCorrector.autoCorrectProductName(_descCtrl.text);
+    if (corrected.isNotEmpty && corrected != _descCtrl.text) {
+      _descCtrl.text = corrected;
+      _descCtrl.selection = TextSelection.collapsed(offset: corrected.length);
+      widget.onChanged(desc: corrected);
+    }
+    if (_descSuggestion != null && mounted) {
+      setState(() => _descSuggestion = null);
+    }
   }
 
   String _fmtVal(double v) {
@@ -1227,6 +1296,7 @@ class _LineItemEditorCardState extends State<_LineItemEditorCard> {
 
   @override
   void dispose() {
+    _descFocus.dispose();
     _descCtrl.dispose();
     _qtyCtrl.dispose();
     _buyCtrl.dispose();
@@ -1300,13 +1370,42 @@ class _LineItemEditorCardState extends State<_LineItemEditorCard> {
             const SizedBox(height: 8),
             TextFormField(
               controller: _descCtrl,
+              focusNode: _descFocus,
               textCapitalization: TextCapitalization.words,
               decoration: const InputDecoration(
                 labelText: 'Item Description *',
                 hintText: 'e.g. Tomatoes',
               ),
-              onChanged: (v) => widget.onChanged(desc: v),
+              onEditingComplete: _applyAutoCorrect,
+              onChanged: (v) {
+                widget.onChanged(desc: v);
+                final sug = ProduceSpellCorrector.suggestProductCorrection(v);
+                if (sug != _descSuggestion && mounted) {
+                  setState(() => _descSuggestion = sug);
+                }
+              },
             ),
+            if (_descSuggestion != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: const Icon(
+                    Icons.spellcheck,
+                    size: 14,
+                    color: AppTheme.forestGreen,
+                  ),
+                  label: Text(
+                    'Use "$_descSuggestion"',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.forestGreenDeep,
+                    ),
+                  ),
+                  onPressed: _applyAutoCorrect,
+                ),
+              ),
             const SizedBox(height: 10),
             Row(
               children: [
