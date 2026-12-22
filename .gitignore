@@ -20,3 +20,5 @@ recovered_*.json
 *.jks
 mobile/android/app/town-treasure-ota-ed25519.key
 mobile/android/key.properties
+mobile/android/build/
+supabase/.temp/
