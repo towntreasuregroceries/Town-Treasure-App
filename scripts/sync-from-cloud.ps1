@@ -21,8 +21,12 @@ try {
     }
 
     Write-SyncLog 'Fetching origin/main...'
-    $fetchOut = git fetch origin main 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $fetchOut = (git fetch origin main 2>&1 | Out-String).Trim()
+    $fetchCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($fetchCode -ne 0) {
         Write-SyncLog "Fetch failed (offline?): $fetchOut"
         exit 0
     }
@@ -37,8 +41,11 @@ try {
     }
 
     Write-SyncLog "Pulling $behind new commit(s) from origin/main (ahead=$ahead)..."
-    $pullOut = git pull --rebase --autostash origin main 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $ErrorActionPreference = 'Continue'
+    $pullOut = (git pull --rebase --autostash origin main 2>&1 | Out-String).Trim()
+    $pullCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($pullCode -ne 0) {
         Write-SyncLog "Pull FAILED (needs manual check): $pullOut"
         exit 1
     }
