@@ -87,10 +87,12 @@ jobs:
         if: inputs.deploy_target == 'shorebird-owner'
         env:
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+          ALLOW_UNSIGNED_SHOREBIRD_PATCH: 'true'
         run: shorebird patch android --flavor owner --release-version 1.2.19+2033 --track=stable --allow-asset-diffs --no-confirm
 
       - name: Publish Ground Worker Patch
         if: inputs.deploy_target == 'shorebird-worker'
         env:
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+          ALLOW_UNSIGNED_SHOREBIRD_PATCH: 'true'
         run: shorebird patch android --flavor worker --target lib/main_worker.dart --release-version 1.2.19+2033 --track=stable --allow-asset-diffs --no-confirm

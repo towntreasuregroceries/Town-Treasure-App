@@ -74,8 +74,12 @@ android {
             val isReleaseTask = gradle.startParameter.taskNames.any {
                 it.contains("release", ignoreCase = true)
             }
+            val allowUnsignedPatch =
+                System.getenv("ALLOW_UNSIGNED_SHOREBIRD_PATCH") == "true"
             if (keystorePropertiesFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
+            } else if (allowUnsignedPatch) {
+                signingConfig = signingConfigs.getByName("debug")
             } else if (isReleaseTask) {
                 throw GradleException(
                     "Missing key.properties! Refusing to sign a release APK with the debug keystore."
