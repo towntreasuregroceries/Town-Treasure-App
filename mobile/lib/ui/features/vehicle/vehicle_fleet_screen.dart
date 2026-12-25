@@ -962,7 +962,7 @@ class _VehicleFleetScreenState extends State<VehicleFleetScreen>
                             : 'Garage check marked as completed.',
                       );
                     },
-                    icon: const Icon(Icons.task_alt),
+                    icon: const Icon(Icons.check_circle_outline),
                     label: const Text('Mark Done & Sync Expense'),
                   ),
                 ],
@@ -1216,7 +1216,7 @@ class _VehicleHeaderCard extends StatelessWidget {
               borderRadius: BorderRadius.circular(10),
             ),
             child: const Icon(
-              Icons.directions_car_filled_outlined,
+              Icons.local_shipping_outlined,
               color: AppTheme.forestGreenDeep,
             ),
           ),
@@ -1401,7 +1401,7 @@ class _FuelOverviewTab extends StatelessWidget {
               child: _KpiCard(
                 label: "Today's Fuel",
                 value: 'KES ${VehicleViewModel.formatMoney(summary.todayFuelTotal)}',
-                icon: Icons.local_gas_station_outlined,
+                icon: Icons.bolt_outlined,
                 color: AppTheme.forestGreen,
               ),
             ),
@@ -1413,7 +1413,7 @@ class _FuelOverviewTab extends StatelessWidget {
                 subtitle: summary.monthFuelLiters > 0
                     ? '${summary.monthFuelLiters.toStringAsFixed(1)} L total'
                     : null,
-                icon: Icons.opacity_outlined,
+                icon: Icons.analytics_outlined,
                 color: AppTheme.forestGreenDeep,
               ),
             ),
@@ -1429,7 +1429,7 @@ class _FuelOverviewTab extends StatelessWidget {
                 subtitle: summary.upcomingChecksCount > 0
                     ? '${summary.upcomingChecksCount} scheduled'
                     : 'None scheduled',
-                icon: Icons.build_outlined,
+                icon: Icons.tune_outlined,
                 color: AppTheme.warning,
               ),
             ),
@@ -1456,7 +1456,7 @@ class _FuelOverviewTab extends StatelessWidget {
               padding: const EdgeInsets.all(14),
               child: Row(
                 children: [
-                  const Icon(Icons.speed_outlined, color: AppTheme.forestGreenDeep),
+                  const Icon(Icons.trending_up_rounded, color: AppTheme.forestGreenDeep),
                   const SizedBox(width: 12),
                   if (summary.avgPricePerLiter != null)
                     Expanded(
@@ -1507,7 +1507,7 @@ class _FuelOverviewTab extends StatelessWidget {
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: onLogFuel,
-                icon: const Icon(Icons.local_gas_station_outlined, size: 18),
+                icon: const Icon(Icons.bolt_outlined, size: 18),
                 label: const Text("Log Today's Fuel"),
               ),
             ),
@@ -1515,7 +1515,7 @@ class _FuelOverviewTab extends StatelessWidget {
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: onScheduleCheck,
-                icon: const Icon(Icons.event_outlined, size: 18),
+                icon: const Icon(Icons.calendar_today_outlined, size: 18),
                 label: const Text('Schedule Check'),
               ),
             ),
@@ -1552,7 +1552,7 @@ class _FuelOverviewTab extends StatelessWidget {
                       radius: 16,
                       backgroundColor: AppTheme.sageTint,
                       child: Icon(
-                        Icons.local_gas_station,
+                        Icons.bolt_outlined,
                         size: 16,
                         color: AppTheme.forestGreenDeep,
                       ),
@@ -1862,7 +1862,7 @@ class _GarageChecksTab extends StatelessWidget {
                             Expanded(
                               child: FilledButton.icon(
                                 onPressed: () => onComplete(sched),
-                                icon: const Icon(Icons.task_alt, size: 16),
+                                icon: const Icon(Icons.check_circle_outline, size: 16),
                                 label: const Text('Mark Done & Log Cost'),
                               ),
                             ),
@@ -2033,9 +2033,9 @@ class _AllVehicleExpensesTab extends StatelessWidget {
                               : AppTheme.warningSurface,
                           child: Icon(
                             log.isFuel
-                                ? Icons.local_gas_station
+                                ? Icons.bolt_outlined
                                 : (log.isMaintenance
-                                    ? Icons.build_outlined
+                                    ? Icons.tune_outlined
                                     : Icons.receipt_long_outlined),
                             color: log.isFuel
                                 ? AppTheme.forestGreenDeep
