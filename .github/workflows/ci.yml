@@ -83,16 +83,31 @@ jobs:
       - name: Setup Shorebird
         uses: shorebirdtech/setup-shorebird@v1
 
+      - name: Restore Android signing keys
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEY_PROPERTIES" ]; then
+            echo "::error::Missing ANDROID_KEYSTORE_BASE64 or ANDROID_KEY_PROPERTIES secret."
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/town-treasure-release.jks
+          printf '%s\n' "$ANDROID_KEY_PROPERTIES" > android/key.properties
+          echo "Restored Android release signing configuration."
+
       - name: Publish Owner Patch
         if: inputs.deploy_target == 'shorebird-owner'
         env:
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
-          ALLOW_UNSIGNED_SHOREBIRD_PATCH: 'true'
         run: shorebird patch android --flavor owner --release-version 1.2.19+2033 --track=stable --allow-asset-diffs --allow-native-diffs --no-confirm
 
       - name: Publish Ground Worker Patch
         if: inputs.deploy_target == 'shorebird-worker'
         env:
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
-          ALLOW_UNSIGNED_SHOREBIRD_PATCH: 'true'
         run: shorebird patch android --flavor worker --target lib/main_worker.dart --release-version 1.2.19+2033 --track=stable --allow-asset-diffs --allow-native-diffs --no-confirm
+
+      - name: Clean up Android signing keys
+        if: always()
+        run: rm -f android/app/town-treasure-release.jks android/key.properties
