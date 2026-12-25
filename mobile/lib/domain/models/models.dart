@@ -19,3 +19,4 @@ export 'staff.dart';
 export 'staging_docket.dart';
 export 'vault_data.dart';
 export 'vault_settings.dart';
+export 'vehicle.dart';

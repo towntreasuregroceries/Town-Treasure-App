@@ -584,6 +584,108 @@ class VaultRepository extends ChangeNotifier {
     await setSettings(_settings.withCompanyLoans(loans), sync: sync);
   }
 
+  Future<void> saveDeliveryVehicle(
+    DeliveryVehicle vehicle, {
+    bool sync = true,
+  }) async {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final updated = vehicle.copyWith(
+      createdAt: vehicle.createdAt ?? nowIso,
+      updatedAt: nowIso,
+    );
+    final list = List<DeliveryVehicle>.from(_settings.allDeliveryVehiclesRaw);
+    final idx = list.indexWhere((v) => v.id == updated.id);
+    if (idx >= 0) {
+      list[idx] = updated;
+    } else {
+      list.add(updated);
+    }
+    await setSettings(_settings.withDeliveryVehicles(list), sync: sync);
+  }
+
+  Future<void> deleteDeliveryVehicleRecord(
+    String vehicleId, {
+    bool sync = true,
+  }) async {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final list = List<DeliveryVehicle>.from(_settings.allDeliveryVehiclesRaw);
+    final idx = list.indexWhere((v) => v.id == vehicleId);
+    if (idx < 0) return;
+    list[idx] = list[idx].copyWith(
+      deletedAt: nowIso,
+      updatedAt: nowIso,
+    );
+    await setSettings(_settings.withDeliveryVehicles(list), sync: sync);
+  }
+
+  Future<void> saveVehicleLog(
+    VehicleLog log, {
+    bool sync = true,
+  }) async {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final updated = log.copyWith(
+      createdAt: log.createdAt ?? nowIso,
+      updatedAt: nowIso,
+    );
+    final list = List<VehicleLog>.from(_settings.allVehicleLogsRaw);
+    final idx = list.indexWhere((l) => l.id == updated.id);
+    if (idx >= 0) {
+      list[idx] = updated;
+    } else {
+      list.insert(0, updated);
+    }
+    await setSettings(_settings.withVehicleLogs(list), sync: sync);
+  }
+
+  Future<void> deleteVehicleLogRecord(
+    String logId, {
+    bool sync = true,
+  }) async {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final list = List<VehicleLog>.from(_settings.allVehicleLogsRaw);
+    final idx = list.indexWhere((l) => l.id == logId);
+    if (idx < 0) return;
+    list[idx] = list[idx].copyWith(
+      deletedAt: nowIso,
+      updatedAt: nowIso,
+    );
+    await setSettings(_settings.withVehicleLogs(list), sync: sync);
+  }
+
+  Future<void> saveGarageSchedule(
+    GarageCheckSchedule schedule, {
+    bool sync = true,
+  }) async {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final updated = schedule.copyWith(
+      createdAt: schedule.createdAt ?? nowIso,
+      updatedAt: nowIso,
+    );
+    final list = List<GarageCheckSchedule>.from(_settings.allGarageSchedulesRaw);
+    final idx = list.indexWhere((s) => s.id == updated.id);
+    if (idx >= 0) {
+      list[idx] = updated;
+    } else {
+      list.add(updated);
+    }
+    await setSettings(_settings.withGarageSchedules(list), sync: sync);
+  }
+
+  Future<void> deleteGarageScheduleRecord(
+    String scheduleId, {
+    bool sync = true,
+  }) async {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final list = List<GarageCheckSchedule>.from(_settings.allGarageSchedulesRaw);
+    final idx = list.indexWhere((s) => s.id == scheduleId);
+    if (idx < 0) return;
+    list[idx] = list[idx].copyWith(
+      deletedAt: nowIso,
+      updatedAt: nowIso,
+    );
+    await setSettings(_settings.withGarageSchedules(list), sync: sync);
+  }
+
   Future<void> markRecordDeleted(String collection, String id,
       {bool sync = true}) async {
     if (collection.isEmpty || id.isEmpty) return;
@@ -916,6 +1018,84 @@ class VaultRepository extends ChangeNotifier {
     if (loansById.isNotEmpty) {
       merged[VaultSettings.keyCompanyLoans] =
           loansById.values.map((l) => l.toJson()).toList();
+    }
+
+    // Merge delivery vehicles by `id` using latest `updatedAt` / `deletedAt` tombstone.
+    final vehiclesById = <String, DeliveryVehicle>{};
+    for (final v in [
+      ...remote.allDeliveryVehiclesRaw,
+      ...local.allDeliveryVehiclesRaw,
+    ]) {
+      final existing = vehiclesById[v.id];
+      if (existing == null) {
+        vehiclesById[v.id] = v;
+      } else {
+        final vTime = AppHelpers.parseTimestampMs(
+          v.updatedAt ?? v.deletedAt ?? v.createdAt,
+        );
+        final eTime = AppHelpers.parseTimestampMs(
+          existing.updatedAt ?? existing.deletedAt ?? existing.createdAt,
+        );
+        if (vTime >= eTime) {
+          vehiclesById[v.id] = v;
+        }
+      }
+    }
+    if (vehiclesById.isNotEmpty) {
+      merged[VaultSettings.keyDeliveryVehicles] =
+          vehiclesById.values.map((v) => v.toJson()).toList();
+    }
+
+    // Merge vehicle logs by `id` using latest `updatedAt` / `deletedAt` tombstone.
+    final logsById = <String, VehicleLog>{};
+    for (final log in [
+      ...remote.allVehicleLogsRaw,
+      ...local.allVehicleLogsRaw,
+    ]) {
+      final existing = logsById[log.id];
+      if (existing == null) {
+        logsById[log.id] = log;
+      } else {
+        final lTime = AppHelpers.parseTimestampMs(
+          log.updatedAt ?? log.deletedAt ?? log.createdAt,
+        );
+        final eTime = AppHelpers.parseTimestampMs(
+          existing.updatedAt ?? existing.deletedAt ?? existing.createdAt,
+        );
+        if (lTime >= eTime) {
+          logsById[log.id] = log;
+        }
+      }
+    }
+    if (logsById.isNotEmpty) {
+      merged[VaultSettings.keyVehicleLogs] =
+          logsById.values.map((l) => l.toJson()).toList();
+    }
+
+    // Merge garage check schedules by `id` using latest `updatedAt` / `deletedAt` tombstone.
+    final schedulesById = <String, GarageCheckSchedule>{};
+    for (final sched in [
+      ...remote.allGarageSchedulesRaw,
+      ...local.allGarageSchedulesRaw,
+    ]) {
+      final existing = schedulesById[sched.id];
+      if (existing == null) {
+        schedulesById[sched.id] = sched;
+      } else {
+        final sTime = AppHelpers.parseTimestampMs(
+          sched.updatedAt ?? sched.deletedAt ?? sched.createdAt,
+        );
+        final eTime = AppHelpers.parseTimestampMs(
+          existing.updatedAt ?? existing.deletedAt ?? existing.createdAt,
+        );
+        if (sTime >= eTime) {
+          schedulesById[sched.id] = sched;
+        }
+      }
+    }
+    if (schedulesById.isNotEmpty) {
+      merged[VaultSettings.keyGarageSchedules] =
+          schedulesById.values.map((s) => s.toJson()).toList();
     }
 
     return VaultSettings.fromJson(merged);

@@ -44,6 +44,7 @@ import '../features/restaurants/restaurants_screen.dart';
 import '../features/restaurants/restaurants_view_model.dart';
 import '../features/scanner/docket_scanner_sheet.dart';
 import '../features/vault/personal_vault_screen.dart';
+import '../features/vehicle/vehicle_fleet_screen.dart';
 import 'developer_preview.dart';
 import 'latest_update_notes.dart';
 import 'theme/app_theme.dart';
@@ -392,6 +393,16 @@ class _AppShellState extends State<AppShell> {
       MaterialPageRoute<void>(
         builder: (_) => ExpensesHubScreen(
           viewModel: _expensesVm,
+          initialTabIndex: initialTabIndex,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openDeliveryVehicle({int initialTabIndex = 0}) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => VehicleFleetScreen(
           initialTabIndex: initialTabIndex,
         ),
       ),
@@ -974,6 +985,7 @@ class _AppShellState extends State<AppShell> {
                       dashboardViewModel: _dashboardVm,
                       onOpenRestaurants: _openRestaurants,
                       onOpenPriceLists: _openPriceLists,
+                      onOpenDeliveryVehicle: _openDeliveryVehicle,
                       onOpenExpenses: _openExpensesHub,
                       onOpenReports: _openReports,
                       onOpenStatements: () => _openStatements(),
@@ -1047,6 +1059,7 @@ class _MoreHubScreen extends StatelessWidget {
     required this.dashboardViewModel,
     required this.onOpenRestaurants,
     required this.onOpenPriceLists,
+    required this.onOpenDeliveryVehicle,
     required this.onOpenExpenses,
     required this.onOpenReports,
     required this.onOpenStatements,
@@ -1065,6 +1078,7 @@ class _MoreHubScreen extends StatelessWidget {
   final DashboardViewModel dashboardViewModel;
   final VoidCallback onOpenRestaurants;
   final VoidCallback onOpenPriceLists;
+  final VoidCallback onOpenDeliveryVehicle;
   final VoidCallback onOpenExpenses;
   final VoidCallback onOpenReports;
   final VoidCallback onOpenStatements;
@@ -1243,6 +1257,14 @@ class _MoreHubScreen extends StatelessWidget {
                       title: 'Price Lists',
                       subtitle: 'Catalogs, OCR price scans & WhatsApp PDFs',
                       onTap: onOpenPriceLists,
+                    ),
+                    const Divider(height: 1),
+                    _MoreTile(
+                      key: const Key('more_delivery_vehicle'),
+                      icon: Icons.local_shipping_outlined,
+                      title: 'Delivery Vehicle',
+                      subtitle: 'Daily fuel, garage checks & delivery car expenses',
+                      onTap: onOpenDeliveryVehicle,
                     ),
                     const Divider(height: 1),
                     _MoreTile(

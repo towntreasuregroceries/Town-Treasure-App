@@ -62,6 +62,7 @@ class DashboardMetrics {
     required this.pendingBillsAmount,
     required this.recentInvoices,
     this.thisMonthExpenses = 0,
+    this.thisMonthVehicleExpenses = 0,
     this.thisMonthCostOfGoods = 0,
     this.thisMonthOperationsCost = 0,
     this.thisMonthGrossProfit = 0,
@@ -84,6 +85,7 @@ class DashboardMetrics {
   final double pendingBillsAmount;
   final List<Invoice> recentInvoices;
   final double thisMonthExpenses;
+  final double thisMonthVehicleExpenses;
   final double thisMonthCostOfGoods;
   final double thisMonthOperationsCost;
   final double thisMonthGrossProfit;
@@ -491,12 +493,17 @@ class DashboardViewModel extends ChangeNotifier {
     );
     final grossProfit =
         thisMonth.fold<double>(0, (sum, inv) => sum + inv.profit);
-    final thisMonthExpenses = _vault.expenses.where((exp) {
+    final thisMonthExpenseEntries = _vault.expenses.where((exp) {
       if (exp.type != 'expense') return false;
       final parsed = AppHelpers.parseAppDate(exp.date);
       if (parsed == null) return false;
       return parsed.month == now.month && parsed.year == now.year;
-    }).fold<double>(0, (sum, exp) => sum + exp.amount);
+    }).toList();
+    final thisMonthExpenses =
+        thisMonthExpenseEntries.fold<double>(0, (sum, exp) => sum + exp.amount);
+    final thisMonthVehicleExpenses = thisMonthExpenseEntries
+        .where((exp) => exp.refType == VehicleLog.expenseRefType)
+        .fold<double>(0, (sum, exp) => sum + exp.amount);
 
     final netProfit = grossProfit - thisMonthExpenses;
     final marginPercent =
@@ -611,6 +618,7 @@ class DashboardViewModel extends ChangeNotifier {
       pendingBillsAmount: pendingAmount,
       recentInvoices: recent.take(8).toList(),
       thisMonthExpenses: thisMonthExpenses,
+      thisMonthVehicleExpenses: thisMonthVehicleExpenses,
       thisMonthCostOfGoods: costOfGoods,
       thisMonthOperationsCost: operationsCost,
       thisMonthGrossProfit: grossProfit,

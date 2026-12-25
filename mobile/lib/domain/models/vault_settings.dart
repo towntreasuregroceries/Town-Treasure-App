@@ -3,6 +3,7 @@ import 'company_loan.dart';
 import 'kra_tax.dart';
 import 'personal_document.dart';
 import 'restaurant.dart';
+import 'vehicle.dart';
 
 /// Encrypted vault settings matching `settings` in `data.js` and `signature.js`.
 class VaultSettings {
@@ -19,6 +20,9 @@ class VaultSettings {
   static const String keyPersonalDocsWorkerUrl = 'personalDocsWorkerUrl';
   static const String keyBrandedDocs = 'brandedDocs';
   static const String keyCompanyLoans = 'companyLoans';
+  static const String keyDeliveryVehicles = 'deliveryVehicles';
+  static const String keyVehicleLogs = 'vehicleLogs';
+  static const String keyGarageSchedules = 'garageSchedules';
 
   final String? signature;
   final String? updatedAt;
@@ -182,6 +186,64 @@ class VaultSettings {
     return list;
   }
 
+  /// Returns all stored delivery vehicles (including soft-deleted tombstones for sync).
+  List<DeliveryVehicle> get allDeliveryVehiclesRaw {
+    final raw = extra[keyDeliveryVehicles];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => DeliveryVehicle.fromJson(Map<String, dynamic>.from(e)))
+        .where((v) => v.id.isNotEmpty)
+        .toList();
+  }
+
+  /// Returns active (non-deleted) delivery vehicles sorted by name.
+  List<DeliveryVehicle> get deliveryVehicles {
+    final list = allDeliveryVehiclesRaw.where((v) => !v.isDeleted).toList();
+    list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return list;
+  }
+
+  /// Returns all stored vehicle logs (including soft-deleted tombstones for sync).
+  List<VehicleLog> get allVehicleLogsRaw {
+    final raw = extra[keyVehicleLogs];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => VehicleLog.fromJson(Map<String, dynamic>.from(e)))
+        .where((l) => l.id.isNotEmpty)
+        .toList();
+  }
+
+  /// Returns active (non-deleted) vehicle logs sorted newest first.
+  List<VehicleLog> get vehicleLogs {
+    final list = allVehicleLogsRaw.where((l) => !l.isDeleted).toList();
+    list.sort((a, b) {
+      final dc = b.date.compareTo(a.date);
+      if (dc != 0) return dc;
+      return (b.createdAt ?? '').compareTo(a.createdAt ?? '');
+    });
+    return list;
+  }
+
+  /// Returns all stored garage check schedules (including soft-deleted tombstones for sync).
+  List<GarageCheckSchedule> get allGarageSchedulesRaw {
+    final raw = extra[keyGarageSchedules];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => GarageCheckSchedule.fromJson(Map<String, dynamic>.from(e)))
+        .where((s) => s.id.isNotEmpty)
+        .toList();
+  }
+
+  /// Returns active (non-deleted) garage check schedules sorted by scheduled date ascending.
+  List<GarageCheckSchedule> get garageSchedules {
+    final list = allGarageSchedulesRaw.where((s) => !s.isDeleted).toList();
+    list.sort((a, b) => a.scheduledDate.compareTo(b.scheduledDate));
+    return list;
+  }
+
   factory VaultSettings.fromJson(Map<String, dynamic> json) {
     final extra = Map<String, dynamic>.from(json)
       ..remove('signature')
@@ -270,6 +332,27 @@ class VaultSettings {
     final nowIso = DateTime.now().toUtc().toIso8601String();
     final nextExtra = Map<String, dynamic>.from(extra);
     nextExtra[keyCompanyLoans] = loans.map((l) => l.toJson()).toList();
+    return copyWith(updatedAt: nowIso, extra: nextExtra);
+  }
+
+  VaultSettings withDeliveryVehicles(List<DeliveryVehicle> vehicles) {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final nextExtra = Map<String, dynamic>.from(extra);
+    nextExtra[keyDeliveryVehicles] = vehicles.map((v) => v.toJson()).toList();
+    return copyWith(updatedAt: nowIso, extra: nextExtra);
+  }
+
+  VaultSettings withVehicleLogs(List<VehicleLog> logs) {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final nextExtra = Map<String, dynamic>.from(extra);
+    nextExtra[keyVehicleLogs] = logs.map((l) => l.toJson()).toList();
+    return copyWith(updatedAt: nowIso, extra: nextExtra);
+  }
+
+  VaultSettings withGarageSchedules(List<GarageCheckSchedule> schedules) {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final nextExtra = Map<String, dynamic>.from(extra);
+    nextExtra[keyGarageSchedules] = schedules.map((s) => s.toJson()).toList();
     return copyWith(updatedAt: nowIso, extra: nextExtra);
   }
 }
