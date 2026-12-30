@@ -309,5 +309,301 @@ void main() {
 
       vehicleVm.dispose();
     });
+
+    testWidgets('Savings tab displays standalone balance, ledger, and isolation notice',
+        (tester) async {
+      final deps = await tester.runAsync(buildDeps);
+      final fixedNow = DateTime(2026, 12, 30, 10, 0);
+      final vehicleVm = VehicleViewModel(
+        vault: deps!.vault,
+        clock: () => fixedNow,
+      );
+
+      await tester.runAsync(() async {
+        final v = await vehicleVm.saveVehicle(
+          name: 'Delivery Van',
+          plateNumber: 'KDD 222E',
+        );
+        await vehicleVm.addOrUpdateSavingsEntry(
+          vehicleId: v.id,
+          date: '2026-12-20',
+          type: VehicleSavingsType.deposit,
+          category: VehicleSavingsCategory.cashSaved,
+          amount: 5000,
+          vendorOrSource: 'Cash Box',
+          notes: 'Saved from deliveries',
+        );
+        await vehicleVm.addOrUpdateSavingsEntry(
+          vehicleId: v.id,
+          date: '2026-12-28',
+          type: VehicleSavingsType.expense,
+          category: VehicleSavingsCategory.garage,
+          amount: 1800,
+          vendorOrSource: 'AutoXpress',
+          notes: 'Brake check & oil top-up',
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: VehicleFleetScreen(
+            viewModel: vehicleVm,
+            initialTabIndex: 3,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Available Savings Balance'), findsOneWidget);
+      expect(find.text('KES 3,200.00'), findsOneWidget);
+      expect(find.text('+ KES 5,000.00'), findsWidgets);
+      expect(find.text('- KES 1,800.00'), findsWidgets);
+      expect(
+        find.textContaining('NOT linked to main app accounts'),
+        findsOneWidget,
+      );
+      expect(find.text('Garage & Mechanic'), findsWidgets);
+      await tester.drag(find.byType(ListView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(find.text('Cash Saved'), findsOneWidget);
+      expect(deps.vault.expenses, isEmpty);
+
+      vehicleVm.dispose();
+    });
+  });
+
+  group('Vehicle savings pot (isolated from main accounts)', () {
+    test('VehicleSavingsEntry round-trips JSON for deposits and expenses', () {
+      const dep = VehicleSavingsEntry(
+        id: 'sav-1',
+        vehicleId: 'veh-1',
+        date: '2026-12-10',
+        type: VehicleSavingsType.deposit,
+        category: VehicleSavingsCategory.mpesaSaved,
+        amount: 3500,
+        vendorOrSource: 'M-Pesa Savings',
+        notes: 'Unscheduled top-up',
+      );
+      final depRt = VehicleSavingsEntry.fromJson(dep.toJson());
+      expect(depRt.isDeposit, isTrue);
+      expect(depRt.isExpense, isFalse);
+      expect(depRt.amount, 3500);
+      expect(depRt.vendorOrSource, 'M-Pesa Savings');
+
+      const exp = VehicleSavingsEntry(
+        id: 'sav-2',
+        vehicleId: 'veh-1',
+        date: '2026-12-22',
+        type: VehicleSavingsType.expense,
+        category: VehicleSavingsCategory.logistics,
+        amount: 1200,
+        vendorOrSource: 'Carrier / Permit',
+        notes: 'County logistics fee',
+      );
+      final expRt = VehicleSavingsEntry.fromJson(exp.toJson());
+      expect(expRt.isDeposit, isFalse);
+      expect(expRt.isExpense, isTrue);
+      expect(expRt.category, VehicleSavingsCategory.logistics);
+    });
+
+    test(
+        'Deposits and expenses stay strictly isolated from main expenses & Dashboard, with cross-month running balance',
+        () async {
+      final deps = await buildDeps();
+      final fixedNow = DateTime(2026, 12, 30, 12, 0);
+      final vehicleVm = VehicleViewModel(
+        vault: deps.vault,
+        clock: () => fixedNow,
+      );
+      final dashboardVm = DashboardViewModel(
+        vaultRepository: deps.vault,
+        authRepository: deps.auth,
+        stagingRepository: deps.staging,
+        clock: () => fixedNow,
+      );
+
+      // Seed an invoice so we can verify net profit is untouched.
+      await deps.vault.setInvoices([
+        const Invoice(
+          id: 'inv-sav-1',
+          number: 'INV-100',
+          date: '2026-12-20',
+          restaurantId: 'r-1',
+          restaurantName: 'Savanna Bistro',
+          totalSell: 15000,
+          totalBuy: 8000,
+          profit: 7000,
+          status: 'paid',
+        ),
+      ], sync: false);
+
+      final vehicle = await vehicleVm.saveVehicle(
+        name: 'Delivery Van',
+        plateNumber: 'KDA 999Z',
+      );
+
+      // Unscheduled deposits across two months.
+      final d1 = await vehicleVm.addOrUpdateSavingsEntry(
+        vehicleId: vehicle.id,
+        date: '2026-11-15',
+        type: VehicleSavingsType.deposit,
+        category: VehicleSavingsCategory.cashSaved,
+        amount: 4000,
+        vendorOrSource: 'Cash Box',
+      );
+      await vehicleVm.addOrUpdateSavingsEntry(
+        vehicleId: vehicle.id,
+        date: '2026-12-03',
+        type: VehicleSavingsType.deposit,
+        category: VehicleSavingsCategory.tripLeftover,
+        amount: 2500,
+        vendorOrSource: 'Delivery leftover',
+      );
+      // Expenses paid from savings (garage & logistics).
+      final e1 = await vehicleVm.addOrUpdateSavingsEntry(
+        vehicleId: vehicle.id,
+        date: '2026-12-10',
+        type: VehicleSavingsType.expense,
+        category: VehicleSavingsCategory.garage,
+        amount: 3000,
+        vendorOrSource: 'AutoXpress',
+      );
+      await vehicleVm.addOrUpdateSavingsEntry(
+        vehicleId: vehicle.id,
+        date: '2026-12-28',
+        type: VehicleSavingsType.expense,
+        category: VehicleSavingsCategory.logistics,
+        amount: 1000,
+        vendorOrSource: 'Market logistics',
+      );
+
+      // STRICT isolation assertions: NO link to main accounts or Dashboard!
+      expect(deps.vault.expenses, isEmpty);
+      expect(deps.vault.settings.vehicleLogs, isEmpty);
+      expect(dashboardVm.metrics.thisMonthExpenses, 0);
+      expect(dashboardVm.metrics.thisMonthVehicleExpenses, 0);
+      expect(dashboardVm.metrics.thisMonthGrossProfit, 7000);
+      expect(dashboardVm.metrics.thisMonthProfit, 7000);
+
+      // Running balance carries over across months!
+      final summary = vehicleVm.savingsSummary;
+      expect(summary.totalSaved, 6500);
+      expect(summary.totalSpent, 4000);
+      expect(summary.currentBalance, 2500);
+      expect(summary.monthSaved, 2500);
+      expect(summary.monthSpent, 4000);
+      expect(summary.expenseCategoryTotals[VehicleSavingsCategory.garage], 3000);
+      expect(
+        summary.expenseCategoryTotals[VehicleSavingsCategory.logistics],
+        1000,
+      );
+
+      // Check running balance at each chronological point (newest-first list).
+      final ledger = vehicleVm.savingsLedger;
+      expect(ledger.length, 4);
+      expect(ledger[0].runningBalance, 2500); // after -1000
+      expect(ledger[1].runningBalance, 3500); // after -3000
+      expect(ledger[2].runningBalance, 6500); // after +2500
+      expect(ledger[3].runningBalance, 4000); // after +4000
+
+      // Filter checks.
+      vehicleVm.setSelectedSavingsFilter(VehicleSavingsType.expense);
+      expect(vehicleVm.savingsLedger.length, 2);
+      vehicleVm.setSelectedSavingsFilter(VehicleSavingsType.deposit);
+      expect(vehicleVm.savingsLedger.length, 2);
+      vehicleVm.setSelectedSavingsFilter('all');
+
+      // Edit & delete keep balance accurate and still leave main accounts untouched.
+      await vehicleVm.addOrUpdateSavingsEntry(
+        id: e1.id,
+        vehicleId: vehicle.id,
+        date: '2026-12-10',
+        type: VehicleSavingsType.expense,
+        category: VehicleSavingsCategory.garage,
+        amount: 6000, // now exceeds 6500? wait: 6500 - 6000 - 1000 = -500 (overdrawn)
+      );
+      expect(vehicleVm.savingsSummary.currentBalance, -500);
+      expect(vehicleVm.savingsSummary.isNegative, isTrue);
+      expect(deps.vault.expenses, isEmpty);
+
+      await vehicleVm.deleteSavingsEntry(d1.id);
+      expect(vehicleVm.savingsSummary.totalSaved, 2500);
+      expect(vehicleVm.savingsSummary.currentBalance, -4500);
+      expect(deps.vault.expenses, isEmpty);
+      expect(dashboardVm.metrics.thisMonthExpenses, 0);
+
+      vehicleVm.dispose();
+      dashboardVm.dispose();
+    });
+
+    test('mergeSettings merges vehicleSavings using latest timestamp/tombstone',
+        () {
+      const older = VehicleSavingsEntry(
+        id: 'sav-sync-1',
+        vehicleId: 'veh-1',
+        date: '2026-12-10',
+        type: VehicleSavingsType.deposit,
+        category: VehicleSavingsCategory.cashSaved,
+        amount: 1000,
+        updatedAt: '2026-12-10T10:00:00Z',
+      );
+      const newer = VehicleSavingsEntry(
+        id: 'sav-sync-1',
+        vehicleId: 'veh-1',
+        date: '2026-12-10',
+        type: VehicleSavingsType.deposit,
+        category: VehicleSavingsCategory.cashSaved,
+        amount: 1500,
+        updatedAt: '2026-12-11T10:00:00Z',
+      );
+      const remoteOnly = VehicleSavingsEntry(
+        id: 'sav-sync-2',
+        vehicleId: 'veh-1',
+        date: '2026-12-12',
+        type: VehicleSavingsType.expense,
+        category: VehicleSavingsCategory.garage,
+        amount: 700,
+        updatedAt: '2026-12-12T08:00:00Z',
+      );
+      const deletedLocal = VehicleSavingsEntry(
+        id: 'sav-sync-3',
+        vehicleId: 'veh-1',
+        date: '2026-12-09',
+        type: VehicleSavingsType.deposit,
+        category: VehicleSavingsCategory.topUp,
+        amount: 500,
+        updatedAt: '2026-12-12T09:00:00Z',
+        deletedAt: '2026-12-12T09:00:00Z',
+      );
+      const activeRemote = VehicleSavingsEntry(
+        id: 'sav-sync-3',
+        vehicleId: 'veh-1',
+        date: '2026-12-09',
+        type: VehicleSavingsType.deposit,
+        category: VehicleSavingsCategory.topUp,
+        amount: 500,
+        updatedAt: '2026-12-09T09:00:00Z',
+      );
+
+      final local = const VaultSettings()
+          .withVehicleSavings([newer, deletedLocal]);
+      final remote = const VaultSettings()
+          .withVehicleSavings([older, remoteOnly, activeRemote]);
+
+      final merged = VaultRepository.mergeSettingsByTimestamp(local, remote);
+      expect(merged.vehicleSavings.length, 2);
+      expect(
+        merged.vehicleSavings.firstWhere((e) => e.id == 'sav-sync-1').amount,
+        1500,
+      );
+      expect(
+        merged.vehicleSavings.any((e) => e.id == 'sav-sync-2'),
+        isTrue,
+      );
+      expect(
+        merged.vehicleSavings.any((e) => e.id == 'sav-sync-3'),
+        isFalse,
+      );
+    });
   });
 }

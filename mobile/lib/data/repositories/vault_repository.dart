@@ -686,6 +686,42 @@ class VaultRepository extends ChangeNotifier {
     await setSettings(_settings.withGarageSchedules(list), sync: sync);
   }
 
+  Future<void> saveVehicleSavingsEntry(
+    VehicleSavingsEntry entry, {
+    bool sync = true,
+  }) async {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final updated = entry.copyWith(
+      createdAt: entry.createdAt ?? nowIso,
+      updatedAt: nowIso,
+    );
+    final list =
+        List<VehicleSavingsEntry>.from(_settings.allVehicleSavingsRaw);
+    final idx = list.indexWhere((e) => e.id == updated.id);
+    if (idx >= 0) {
+      list[idx] = updated;
+    } else {
+      list.insert(0, updated);
+    }
+    await setSettings(_settings.withVehicleSavings(list), sync: sync);
+  }
+
+  Future<void> deleteVehicleSavingsEntryRecord(
+    String entryId, {
+    bool sync = true,
+  }) async {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final list =
+        List<VehicleSavingsEntry>.from(_settings.allVehicleSavingsRaw);
+    final idx = list.indexWhere((e) => e.id == entryId);
+    if (idx < 0) return;
+    list[idx] = list[idx].copyWith(
+      deletedAt: nowIso,
+      updatedAt: nowIso,
+    );
+    await setSettings(_settings.withVehicleSavings(list), sync: sync);
+  }
+
   Future<void> markRecordDeleted(String collection, String id,
       {bool sync = true}) async {
     if (collection.isEmpty || id.isEmpty) return;
@@ -1096,6 +1132,32 @@ class VaultRepository extends ChangeNotifier {
     if (schedulesById.isNotEmpty) {
       merged[VaultSettings.keyGarageSchedules] =
           schedulesById.values.map((s) => s.toJson()).toList();
+    }
+
+    // Merge vehicle savings entries by `id` using latest `updatedAt` / `deletedAt` tombstone.
+    final savingsById = <String, VehicleSavingsEntry>{};
+    for (final entry in [
+      ...remote.allVehicleSavingsRaw,
+      ...local.allVehicleSavingsRaw,
+    ]) {
+      final existing = savingsById[entry.id];
+      if (existing == null) {
+        savingsById[entry.id] = entry;
+      } else {
+        final eTime = AppHelpers.parseTimestampMs(
+          entry.updatedAt ?? entry.deletedAt ?? entry.createdAt,
+        );
+        final prevTime = AppHelpers.parseTimestampMs(
+          existing.updatedAt ?? existing.deletedAt ?? existing.createdAt,
+        );
+        if (eTime >= prevTime) {
+          savingsById[entry.id] = entry;
+        }
+      }
+    }
+    if (savingsById.isNotEmpty) {
+      merged[VaultSettings.keyVehicleSavings] =
+          savingsById.values.map((e) => e.toJson()).toList();
     }
 
     return VaultSettings.fromJson(merged);

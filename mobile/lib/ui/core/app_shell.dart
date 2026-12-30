@@ -1263,7 +1263,7 @@ class _MoreHubScreen extends StatelessWidget {
                       key: const Key('more_delivery_vehicle'),
                       icon: Icons.local_shipping_outlined,
                       title: 'Delivery Vehicle',
-                      subtitle: 'Daily fuel, garage checks & delivery car expenses',
+                      subtitle: 'Fuel, garage checks, expenses & savings pot',
                       onTap: onOpenDeliveryVehicle,
                     ),
                     const Divider(height: 1),

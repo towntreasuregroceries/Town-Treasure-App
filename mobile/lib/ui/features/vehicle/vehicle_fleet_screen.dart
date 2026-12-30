@@ -39,9 +39,9 @@ class _VehicleFleetScreenState extends State<VehicleFleetScreen>
   void initState() {
     super.initState();
     _tabController = TabController(
-      length: 3,
+      length: 4,
       vsync: this,
-      initialIndex: widget.initialTabIndex.clamp(0, 2),
+      initialIndex: widget.initialTabIndex.clamp(0, 3),
     );
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging && mounted) {
@@ -150,6 +150,8 @@ class _VehicleFleetScreenState extends State<VehicleFleetScreen>
         _openScheduleModal();
       case 2:
         _openLogModal(defaultCategory: VehicleLogCategory.other);
+      case 3:
+        _openSavingsModal(defaultType: VehicleSavingsType.deposit);
     }
   }
 
@@ -162,6 +164,8 @@ class _VehicleFleetScreenState extends State<VehicleFleetScreen>
         return 'Schedule Check';
       case 2:
         return 'Add Expense';
+      case 3:
+        return 'Save Cash';
       default:
         return 'Add Entry';
     }
@@ -974,6 +978,354 @@ class _VehicleFleetScreenState extends State<VehicleFleetScreen>
     );
   }
 
+  Future<void> _openSavingsModal({
+    String defaultType = VehicleSavingsType.deposit,
+    VehicleSavingsEntry? existing,
+  }) async {
+    final vehicle = _vm.activeVehicle;
+    if (vehicle == null) {
+      await _openVehicleModal();
+      return;
+    }
+
+    var entryType = existing?.type ?? defaultType;
+    var category = existing?.category ??
+        (entryType == VehicleSavingsType.deposit
+            ? VehicleSavingsCategory.cashSaved
+            : VehicleSavingsCategory.garage);
+
+    final baseBalance = _vm.savingsSummary.currentBalance;
+    final currentImpact = existing == null
+        ? 0.0
+        : (existing.isDeposit ? existing.amount : -existing.amount);
+    final balanceExcludingExisting = baseBalance - currentImpact;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppTheme.surfaceCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => ScopedTextControllers(
+        initialTexts: [
+          existing?.date ?? _vm.todayIso,
+          existing != null && existing.amount > 0
+              ? existing.amount.toStringAsFixed(0)
+              : '',
+          existing?.vendorOrSource ?? '',
+          existing?.notes ?? '',
+        ],
+        builder: (ctx, ctrls) {
+          final dateCtrl = ctrls[0];
+          final amountCtrl = ctrls[1];
+          final vendorCtrl = ctrls[2];
+          final notesCtrl = ctrls[3];
+
+          return StatefulBuilder(
+            builder: (ctx, setModalState) {
+              final isDeposit = entryType == VehicleSavingsType.deposit;
+              final categories = isDeposit
+                  ? VehicleSavingsCategory.depositCategories
+                  : VehicleSavingsCategory.expenseCategories;
+              if (!categories.contains(category)) {
+                category = categories.first;
+              }
+              final typedAmount = double.tryParse(amountCtrl.text.trim()) ?? 0;
+              final projectedBalance = balanceExcludingExisting +
+                  (isDeposit ? typedAmount : -typedAmount);
+              final wouldOverdraw = !isDeposit &&
+                  typedAmount > 0 &&
+                  projectedBalance < 0;
+
+              return Padding(
+                padding: EdgeInsets.fromLTRB(20, 20, 20, _sheetBottomPadding(ctx)),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        existing == null
+                            ? (isDeposit
+                                ? 'Save Cash for Vehicle'
+                                : 'Record Expense from Savings')
+                            : 'Edit Savings Entry',
+                        style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.sageTint,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: AppTheme.forestGreen.withValues(alpha: 0.3),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.lock_outline,
+                              size: 16,
+                              color: AppTheme.forestGreenDeep,
+                            ),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Separate cash pot — NOT linked to main app accounts, Dashboard, or P&L expenses.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppTheme.forestGreenDeep,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const SizedBox(
+                                width: double.infinity,
+                                child: Text(
+                                  'Money In (Save)',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                              selected: isDeposit,
+                              onSelected: (_) {
+                                setModalState(() {
+                                  entryType = VehicleSavingsType.deposit;
+                                  category = VehicleSavingsCategory.cashSaved;
+                                });
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const SizedBox(
+                                width: double.infinity,
+                                child: Text(
+                                  'Money Out (Expense)',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                              selected: !isDeposit,
+                              onSelected: (_) {
+                                setModalState(() {
+                                  entryType = VehicleSavingsType.expense;
+                                  category = VehicleSavingsCategory.garage;
+                                });
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              key: ValueKey('savings_cat_$entryType'),
+                              initialValue: category,
+                              decoration: InputDecoration(
+                                labelText: isDeposit
+                                    ? 'Deposit Type'
+                                    : 'Expense Category',
+                              ),
+                              items: categories
+                                  .map(
+                                    (c) => DropdownMenuItem(
+                                      value: c,
+                                      child:
+                                          Text(VehicleSavingsCategory.label(c)),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setModalState(() => category = v);
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextField(
+                              controller: dateCtrl,
+                              readOnly: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Date',
+                                suffixIcon:
+                                    Icon(Icons.calendar_today, size: 18),
+                              ),
+                              onTap: () async {
+                                final picked = await _pickIsoDate(
+                                  dateCtrl.text,
+                                  helpText: isDeposit
+                                      ? 'Date Saved'
+                                      : 'Expense Date',
+                                );
+                                if (picked != null) dateCtrl.text = picked;
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: amountCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        onChanged: (_) => setModalState(() {}),
+                        decoration: InputDecoration(
+                          labelText: isDeposit
+                              ? 'Amount Saved (KES) *'
+                              : 'Amount Used (KES) *',
+                          hintText: isDeposit ? 'e.g. 2000' : 'e.g. 1500',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: wouldOverdraw
+                              ? AppTheme.warningSurface
+                              : AppTheme.surfaceSage,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: wouldOverdraw
+                                ? AppTheme.warning.withValues(alpha: 0.5)
+                                : AppTheme.borderSubtle,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              wouldOverdraw
+                                  ? Icons.warning_amber_rounded
+                                  : Icons.savings_outlined,
+                              size: 16,
+                              color: wouldOverdraw
+                                  ? AppTheme.warning
+                                  : AppTheme.forestGreenDeep,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                typedAmount > 0
+                                    ? (wouldOverdraw
+                                        ? 'Exceeds savings balance (KES ${VehicleViewModel.formatMoney(balanceExcludingExisting)}). Balance after: KES ${VehicleViewModel.formatMoney(projectedBalance)}.'
+                                        : 'Available: KES ${VehicleViewModel.formatMoney(balanceExcludingExisting)}  →  After: KES ${VehicleViewModel.formatMoney(projectedBalance)}')
+                                    : 'Current savings balance: KES ${VehicleViewModel.formatMoney(balanceExcludingExisting)}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: wouldOverdraw
+                                      ? AppTheme.warning
+                                      : AppTheme.slateInk,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: vendorCtrl,
+                        decoration: InputDecoration(
+                          labelText: isDeposit
+                              ? 'Source / Kept By (optional)'
+                              : 'Garage / Paid To (optional)',
+                          hintText: isDeposit
+                              ? 'e.g. Cash box, M-Pesa, delivery leftover'
+                              : 'e.g. Mechanic, AutoXpress, Logistics',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: notesCtrl,
+                        maxLines: 2,
+                        decoration: InputDecoration(
+                          labelText: 'Notes (optional)',
+                          hintText: isDeposit
+                              ? 'e.g. Saved from Tuesday trips'
+                              : 'e.g. Parts replaced, receipt ref, route',
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      FilledButton.icon(
+                        style: isDeposit
+                            ? null
+                            : FilledButton.styleFrom(
+                                backgroundColor: AppTheme.warning,
+                                foregroundColor: Colors.white,
+                              ),
+                        onPressed: () async {
+                          final amount =
+                              double.tryParse(amountCtrl.text.trim()) ?? 0;
+                          if (amount <= 0) {
+                            _showSnack('Please enter an amount greater than 0.');
+                            return;
+                          }
+                          await _vm.addOrUpdateSavingsEntry(
+                            id: existing?.id,
+                            vehicleId: vehicle.id,
+                            date: dateCtrl.text,
+                            type: entryType,
+                            category: category,
+                            amount: amount,
+                            vendorOrSource: vendorCtrl.text,
+                            notes: notesCtrl.text,
+                          );
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          _showSnack(
+                            existing == null
+                                ? (isDeposit
+                                    ? 'Saved KES ${VehicleViewModel.formatMoney(amount)} to vehicle savings pot.'
+                                    : 'Recorded KES ${VehicleViewModel.formatMoney(amount)} from savings (separate from main accounts).')
+                                : 'Savings entry updated.',
+                          );
+                        },
+                        icon: Icon(
+                          isDeposit
+                              ? Icons.arrow_downward
+                              : Icons.arrow_upward,
+                        ),
+                        label: Text(
+                          existing == null
+                              ? (isDeposit
+                                  ? 'Save Cash to Pot'
+                                  : 'Record Money Out')
+                              : 'Update Entry',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -1031,14 +1383,16 @@ class _VehicleFleetScreenState extends State<VehicleFleetScreen>
                     controller: _tabController,
                     labelColor: AppTheme.forestGreenDeep,
                     indicatorColor: AppTheme.forestGreen,
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 6),
                     tabs: [
-                      const Tab(text: 'Fuel & Overview'),
+                      const Tab(text: 'Overview'),
                       Tab(
                         text: alerts.isNotEmpty
                             ? 'Garage (${summary.upcomingChecksCount}!)'
                             : 'Garage (${summary.upcomingChecksCount})',
                       ),
-                      const Tab(text: 'All Expenses'),
+                      const Tab(text: 'Expenses'),
+                      const Tab(text: 'Savings'),
                     ],
                   ),
           ),
@@ -1105,6 +1459,31 @@ class _VehicleFleetScreenState extends State<VehicleFleetScreen>
                                 await _vm.deleteVehicleLog(log.id);
                                 _showSnack(
                                   'Deleted and removed from Dashboard expenses.',
+                                );
+                              }
+                            },
+                          ),
+                          _VehicleSavingsTab(
+                            vm: _vm,
+                            onDeposit: () => _openSavingsModal(
+                              defaultType: VehicleSavingsType.deposit,
+                            ),
+                            onRecordExpense: () => _openSavingsModal(
+                              defaultType: VehicleSavingsType.expense,
+                            ),
+                            onEdit: (entry) =>
+                                _openSavingsModal(existing: entry),
+                            onDelete: (entry) async {
+                              final ok = await _confirmDelete(
+                                entry.isDeposit
+                                    ? 'Delete Savings Deposit'
+                                    : 'Delete Savings Expense',
+                                'Remove this ${VehicleSavingsCategory.label(entry.category)} entry (KES ${VehicleViewModel.formatMoney(entry.amount)}) from the vehicle savings pot?',
+                              );
+                              if (ok) {
+                                await _vm.deleteSavingsEntry(entry.id);
+                                _showSnack(
+                                  'Removed from vehicle savings pot.',
                                 );
                               }
                             },
@@ -2118,6 +2497,471 @@ class _AllVehicleExpensesTab extends StatelessWidget {
                   },
                 ),
         ),
+      ],
+    );
+  }
+}
+
+class _VehicleSavingsTab extends StatelessWidget {
+  const _VehicleSavingsTab({
+    required this.vm,
+    required this.onDeposit,
+    required this.onRecordExpense,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final VehicleViewModel vm;
+  final VoidCallback onDeposit;
+  final VoidCallback onRecordExpense;
+  final ValueChanged<VehicleSavingsEntry> onEdit;
+  final ValueChanged<VehicleSavingsEntry> onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = vm.savingsSummary;
+    final filter = vm.selectedSavingsFilter;
+    final ledger = vm.savingsLedger;
+    final balanceColor = summary.isNegative
+        ? AppTheme.danger
+        : AppTheme.forestGreenDeep;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: AppTheme.sageTint,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: AppTheme.forestGreen.withValues(alpha: 0.3),
+            ),
+          ),
+          child: Row(
+            children: const [
+              Icon(
+                Icons.lock_outline,
+                size: 18,
+                color: AppTheme.forestGreenDeep,
+              ),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Separate vehicle cash pot — money saved and spent here is tracked only in this tab and is NOT linked to main app accounts or Dashboard expenses.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppTheme.forestGreenDeep,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: summary.isNegative
+                            ? AppTheme.danger.withValues(alpha: 0.12)
+                            : AppTheme.sageTint,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        Icons.savings_outlined,
+                        color: balanceColor,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Available Savings Balance',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.slateMuted,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            'KES ${VehicleViewModel.formatMoney(summary.currentBalance)}',
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              color: balanceColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (summary.isNegative)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.danger.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: const Text(
+                          'OVERDRAWN',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.danger,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceSage,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Total Saved (In)',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.slateMuted,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '+ KES ${VehicleViewModel.formatMoney(summary.totalSaved)}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.forestGreenDeep,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppTheme.warningSurface,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Used on Car (Out)',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.slateMuted,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '- KES ${VehicleViewModel.formatMoney(summary.totalSpent)}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.warning,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  '${vm.selectedMonth}: +KES ${VehicleViewModel.formatMoney(summary.monthSaved)} saved  ·  -KES ${VehicleViewModel.formatMoney(summary.monthSpent)} used  (All-time balance carries over)',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppTheme.slateMuted,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: onDeposit,
+                        icon: const Icon(Icons.arrow_downward, size: 16),
+                        label: const Text('Save Cash'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: onRecordExpense,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.warning,
+                          side: const BorderSide(color: AppTheme.warning),
+                        ),
+                        icon: const Icon(Icons.arrow_upward, size: 16),
+                        label: const Text('Use / Expense'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (summary.expenseCategoryTotals.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Text(
+            'Savings Spending Breakdown',
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                children: [
+                  for (final entry
+                      in summary.expenseCategoryTotals.entries.toList()
+                        ..sort((a, b) => b.value.compareTo(a.value))) ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Column(
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                VehicleSavingsCategory.label(entry.key),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                'KES ${VehicleViewModel.formatMoney(entry.value)}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          LinearProgressIndicator(
+                            value: summary.totalSpent > 0
+                                ? (entry.value / summary.totalSpent)
+                                    .clamp(0.0, 1.0)
+                                : 0,
+                            minHeight: 6,
+                            borderRadius: BorderRadius.circular(4),
+                            backgroundColor: AppTheme.warningSurface,
+                            color: AppTheme.warning,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            ChoiceChip(
+              label: Text(
+                'All (${summary.depositCount + summary.expenseCount})',
+              ),
+              selected: filter == 'all',
+              onSelected: (_) => vm.setSelectedSavingsFilter('all'),
+            ),
+            const SizedBox(width: 6),
+            ChoiceChip(
+              label: Text('In (${summary.depositCount})'),
+              selected: filter == VehicleSavingsType.deposit,
+              onSelected: (_) =>
+                  vm.setSelectedSavingsFilter(VehicleSavingsType.deposit),
+            ),
+            const SizedBox(width: 6),
+            ChoiceChip(
+              label: Text('Out (${summary.expenseCount})'),
+              selected: filter == VehicleSavingsType.expense,
+              onSelected: (_) =>
+                  vm.setSelectedSavingsFilter(VehicleSavingsType.expense),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (ledger.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                children: [
+                  const Icon(
+                    Icons.savings_outlined,
+                    size: 36,
+                    color: AppTheme.slateMuted,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    filter == 'all'
+                        ? 'No vehicle savings recorded yet.'
+                        : (filter == VehicleSavingsType.deposit
+                            ? 'No cash saved yet.'
+                            : 'No expenses paid from savings yet.'),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.slateInk,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Add cash anytime (no schedule needed) and log garage or logistics expenses paid from this pot.',
+                    style: TextStyle(fontSize: 12, color: AppTheme.slateMuted),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          for (final item in ledger) ...[
+            Builder(
+              builder: (_) {
+                final entry = item.entry;
+                final isDeposit = entry.isDeposit;
+                final accent = isDeposit
+                    ? AppTheme.forestGreenDeep
+                    : AppTheme.warning;
+                final bg = isDeposit
+                    ? AppTheme.sageTint
+                    : AppTheme.warningSurface;
+                final details = <String>[
+                  VehicleViewModel.formatDate(entry.date),
+                  if (entry.vendorOrSource.isNotEmpty) entry.vendorOrSource,
+                ];
+
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: bg,
+                      child: Icon(
+                        isDeposit
+                            ? Icons.arrow_downward
+                            : Icons.arrow_upward,
+                        color: accent,
+                        size: 18,
+                      ),
+                    ),
+                    title: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            VehicleSavingsCategory.label(entry.category),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${isDeposit ? '+' : '-'} KES ${VehicleViewModel.formatMoney(entry.amount)}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13,
+                            color: accent,
+                          ),
+                        ),
+                      ],
+                    ),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          details.join(' · '),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        if (entry.notes.isNotEmpty)
+                          Text(
+                            entry.notes,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.slateMuted,
+                            ),
+                          ),
+                        const SizedBox(height: 3),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 2,
+                          children: [
+                            Text(
+                              'Bal: KES ${VehicleViewModel.formatMoney(item.runningBalance)}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: item.runningBalance < 0
+                                    ? AppTheme.danger
+                                    : AppTheme.slateInk,
+                              ),
+                            ),
+                            const Text(
+                              'Savings only · Not in main accounts',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: AppTheme.slateMuted,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    trailing: PopupMenuButton<String>(
+                      onSelected: (v) {
+                        if (v == 'edit') {
+                          onEdit(entry);
+                        } else if (v == 'delete') {
+                          onDelete(entry);
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'edit', child: Text('Edit')),
+                        PopupMenuItem(value: 'delete', child: Text('Delete')),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
       ],
     );
   }

@@ -70,6 +70,43 @@ class VehicleAlert {
   final bool isUrgent;
 }
 
+/// Summary snapshot for the standalone delivery vehicle savings cash pot.
+/// Intentionally separate from overall business expenses and accounts.
+class VehicleSavingsSummary {
+  const VehicleSavingsSummary({
+    required this.currentBalance,
+    required this.totalSaved,
+    required this.totalSpent,
+    required this.monthSaved,
+    required this.monthSpent,
+    required this.depositCount,
+    required this.expenseCount,
+    this.expenseCategoryTotals = const {},
+  });
+
+  final double currentBalance;
+  final double totalSaved;
+  final double totalSpent;
+  final double monthSaved;
+  final double monthSpent;
+  final int depositCount;
+  final int expenseCount;
+  final Map<String, double> expenseCategoryTotals;
+
+  bool get isNegative => currentBalance < 0;
+}
+
+/// Single savings transaction paired with the running balance immediately after it.
+class VehicleSavingsLedgerItem {
+  const VehicleSavingsLedgerItem({
+    required this.entry,
+    required this.runningBalance,
+  });
+
+  final VehicleSavingsEntry entry;
+  final double runningBalance;
+}
+
 /// MVVM ViewModel for delivery vehicle profiles, daily fuel tracking,
 /// garage check scheduling, and automatic syncing into overall Dashboard expenses.
 class VehicleViewModel extends ChangeNotifier {
@@ -87,6 +124,7 @@ class VehicleViewModel extends ChangeNotifier {
   String _selectedMonth;
   String? _selectedVehicleId;
   String _selectedCategoryFilter = 'all';
+  String _selectedSavingsFilter = 'all';
 
   static final NumberFormat _moneyFormat = NumberFormat('#,##0.00', 'en_US');
   static final NumberFormat _kmFormat = NumberFormat('#,##0', 'en_US');
@@ -122,6 +160,7 @@ class VehicleViewModel extends ChangeNotifier {
   String get todayIso => DateFormat('yyyy-MM-dd').format(_clock());
   String get selectedMonth => _selectedMonth;
   String get selectedCategoryFilter => _selectedCategoryFilter;
+  String get selectedSavingsFilter => _selectedSavingsFilter;
 
   void setSelectedMonth(String month) {
     if (_selectedMonth == month) return;
@@ -132,6 +171,12 @@ class VehicleViewModel extends ChangeNotifier {
   void setSelectedCategoryFilter(String category) {
     if (_selectedCategoryFilter == category) return;
     _selectedCategoryFilter = category;
+    notifyListeners();
+  }
+
+  void setSelectedSavingsFilter(String filter) {
+    if (_selectedSavingsFilter == filter) return;
+    _selectedSavingsFilter = filter;
     notifyListeners();
   }
 
@@ -762,5 +807,144 @@ class VehicleViewModel extends ChangeNotifier {
 
   Future<void> deleteGarageSchedule(String scheduleId) async {
     await _vault.deleteGarageScheduleRecord(scheduleId);
+  }
+
+  // --- Standalone Vehicle Savings Pot (NOT linked to main accounts / expenses) ---
+
+  /// All active savings entries (Money In & Money Out) for the active vehicle.
+  /// Intentionally NOT filtered to `_selectedMonth` because savings carry over.
+  List<VehicleSavingsEntry> get allSavingsForActiveVehicle {
+    final vehicle = activeVehicle;
+    final list = _vault.settings.vehicleSavings;
+    if (vehicle == null) return list;
+    return list.where((e) => e.vehicleId == vehicle.id).toList();
+  }
+
+  /// All-time running balance and selected-month cashflow for the vehicle savings pot.
+  VehicleSavingsSummary get savingsSummary {
+    var totalSaved = 0.0;
+    var totalSpent = 0.0;
+    var monthSaved = 0.0;
+    var monthSpent = 0.0;
+    var depositCount = 0;
+    var expenseCount = 0;
+    final categoryTotals = <String, double>{};
+
+    for (final entry in allSavingsForActiveVehicle) {
+      final isThisMonth = entry.date.startsWith(_selectedMonth);
+      if (entry.isDeposit) {
+        totalSaved += entry.amount;
+        depositCount++;
+        if (isThisMonth) monthSaved += entry.amount;
+      } else {
+        totalSpent += entry.amount;
+        expenseCount++;
+        categoryTotals[entry.category] =
+            (categoryTotals[entry.category] ?? 0) + entry.amount;
+        if (isThisMonth) monthSpent += entry.amount;
+      }
+    }
+
+    return VehicleSavingsSummary(
+      currentBalance: totalSaved - totalSpent,
+      totalSaved: totalSaved,
+      totalSpent: totalSpent,
+      monthSaved: monthSaved,
+      monthSpent: monthSpent,
+      depositCount: depositCount,
+      expenseCount: expenseCount,
+      expenseCategoryTotals: categoryTotals,
+    );
+  }
+
+  /// Returns savings entries sorted newest-first, each paired with the exact
+  /// running balance immediately after that transaction, filtered by
+  /// [selectedSavingsFilter] (`'all'`, `'in'`, or `'out'`).
+  List<VehicleSavingsLedgerItem> get savingsLedger {
+    final chronological = List<VehicleSavingsEntry>.from(
+      allSavingsForActiveVehicle,
+    )..sort((a, b) {
+        final dc = a.date.compareTo(b.date);
+        if (dc != 0) return dc;
+        final cc = (a.createdAt ?? '').compareTo(b.createdAt ?? '');
+        if (cc != 0) return cc;
+        return a.id.compareTo(b.id);
+      });
+
+    var running = 0.0;
+    final items = <VehicleSavingsLedgerItem>[];
+    for (final entry in chronological) {
+      running += entry.isDeposit ? entry.amount : -entry.amount;
+      items.add(VehicleSavingsLedgerItem(entry: entry, runningBalance: running));
+    }
+
+    final newestFirst = items.reversed.toList();
+    if (_selectedSavingsFilter == VehicleSavingsType.deposit) {
+      return newestFirst.where((i) => i.entry.isDeposit).toList();
+    }
+    if (_selectedSavingsFilter == VehicleSavingsType.expense) {
+      return newestFirst.where((i) => i.entry.isExpense).toList();
+    }
+    return newestFirst;
+  }
+
+  /// Saves an unscheduled deposit (`in`) or savings-paid expense (`out`) strictly
+  /// inside `vault.settings.vehicleSavings`. NEVER creates or modifies any
+  /// record in `vault.expenses` or `vault.settings.vehicleLogs`.
+  Future<VehicleSavingsEntry> addOrUpdateSavingsEntry({
+    String? id,
+    required String vehicleId,
+    required String date,
+    required String type,
+    required String category,
+    required double amount,
+    String vendorOrSource = '',
+    String notes = '',
+  }) async {
+    final nowIso = _clock().toUtc().toIso8601String();
+    final effectiveDate = date.trim().isEmpty ? todayIso : date.trim();
+    final normalizedType = type == VehicleSavingsType.expense
+        ? VehicleSavingsType.expense
+        : VehicleSavingsType.deposit;
+
+    VehicleSavingsEntry? existing;
+    if (id != null && id.isNotEmpty) {
+      for (final e in _vault.settings.allVehicleSavingsRaw) {
+        if (e.id == id) {
+          existing = e;
+          break;
+        }
+      }
+    }
+
+    final entry = (existing ??
+            VehicleSavingsEntry(
+              id: AppHelpers.genId(),
+              vehicleId: vehicleId,
+              date: effectiveDate,
+              type: normalizedType,
+              category: category,
+              amount: amount,
+              createdAt: nowIso,
+            ))
+        .copyWith(
+      vehicleId: vehicleId,
+      date: effectiveDate,
+      type: normalizedType,
+      category: category,
+      amount: amount,
+      vendorOrSource: vendorOrSource.trim(),
+      notes: notes.trim(),
+      updatedAt: nowIso,
+    );
+
+    await _vault.saveVehicleSavingsEntry(entry, sync: true);
+    return entry;
+  }
+
+  /// Soft-deletes a savings entry strictly within `vault.settings.vehicleSavings`.
+  /// Never touches `vault.expenses` or main app accounts.
+  Future<void> deleteSavingsEntry(String entryId) async {
+    await _vault.deleteVehicleSavingsEntryRecord(entryId, sync: true);
   }
 }

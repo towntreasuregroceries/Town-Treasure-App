@@ -23,6 +23,7 @@ class VaultSettings {
   static const String keyDeliveryVehicles = 'deliveryVehicles';
   static const String keyVehicleLogs = 'vehicleLogs';
   static const String keyGarageSchedules = 'garageSchedules';
+  static const String keyVehicleSavings = 'vehicleSavings';
 
   final String? signature;
   final String? updatedAt;
@@ -244,6 +245,28 @@ class VaultSettings {
     return list;
   }
 
+  /// Returns all stored vehicle savings entries (including soft-deleted tombstones for sync).
+  List<VehicleSavingsEntry> get allVehicleSavingsRaw {
+    final raw = extra[keyVehicleSavings];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => VehicleSavingsEntry.fromJson(Map<String, dynamic>.from(e)))
+        .where((e) => e.id.isNotEmpty)
+        .toList();
+  }
+
+  /// Returns active (non-deleted) vehicle savings entries sorted newest first.
+  List<VehicleSavingsEntry> get vehicleSavings {
+    final list = allVehicleSavingsRaw.where((e) => !e.isDeleted).toList();
+    list.sort((a, b) {
+      final dc = b.date.compareTo(a.date);
+      if (dc != 0) return dc;
+      return (b.createdAt ?? '').compareTo(a.createdAt ?? '');
+    });
+    return list;
+  }
+
   factory VaultSettings.fromJson(Map<String, dynamic> json) {
     final extra = Map<String, dynamic>.from(json)
       ..remove('signature')
@@ -353,6 +376,13 @@ class VaultSettings {
     final nowIso = DateTime.now().toUtc().toIso8601String();
     final nextExtra = Map<String, dynamic>.from(extra);
     nextExtra[keyGarageSchedules] = schedules.map((s) => s.toJson()).toList();
+    return copyWith(updatedAt: nowIso, extra: nextExtra);
+  }
+
+  VaultSettings withVehicleSavings(List<VehicleSavingsEntry> entries) {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final nextExtra = Map<String, dynamic>.from(extra);
+    nextExtra[keyVehicleSavings] = entries.map((e) => e.toJson()).toList();
     return copyWith(updatedAt: nowIso, extra: nextExtra);
   }
 }

@@ -597,3 +597,210 @@ class GarageCheckSchedule {
     );
   }
 }
+
+/// Direction of a vehicle savings cash-pot entry.
+class VehicleSavingsType {
+  VehicleSavingsType._();
+
+  static const String deposit = 'in';
+  static const String expense = 'out';
+}
+
+/// Categories for unscheduled deposits into, and expenses paid from,
+/// the standalone delivery vehicle savings pot.
+/// These entries are strictly isolated from main app accounts and P&L expenses.
+class VehicleSavingsCategory {
+  VehicleSavingsCategory._();
+
+  // Money In (deposits / savings)
+  static const String cashSaved = 'cash_saved';
+  static const String mpesaSaved = 'mpesa_saved';
+  static const String tripLeftover = 'trip_leftover';
+  static const String topUp = 'top_up';
+  static const String otherIn = 'other_in';
+
+  static const List<String> depositCategories = [
+    cashSaved,
+    mpesaSaved,
+    tripLeftover,
+    topUp,
+    otherIn,
+  ];
+
+  // Money Out (vehicle, garage & logistics expenses paid from savings)
+  static const String garage = 'garage';
+  static const String repair = 'repair';
+  static const String oilService = 'oil_service';
+  static const String tires = 'tires';
+  static const String logistics = 'logistics';
+  static const String fuel = 'fuel';
+  static const String insurance = 'insurance';
+  static const String inspection = 'inspection';
+  static const String carWash = 'car_wash';
+  static const String parkingTolls = 'parking_tolls';
+  static const String other = 'other';
+
+  static const List<String> expenseCategories = [
+    garage,
+    repair,
+    oilService,
+    tires,
+    logistics,
+    fuel,
+    insurance,
+    inspection,
+    carWash,
+    parkingTolls,
+    other,
+  ];
+
+  static String label(String category) {
+    switch (category) {
+      case cashSaved:
+        return 'Cash Saved';
+      case mpesaSaved:
+        return 'M-Pesa Saved';
+      case tripLeftover:
+        return 'Delivery Leftover';
+      case topUp:
+        return 'Manual Top-Up';
+      case otherIn:
+        return 'Other Deposit';
+      case garage:
+        return 'Garage & Mechanic';
+      case repair:
+        return 'Repairs & Parts';
+      case oilService:
+        return 'Oil & Service';
+      case tires:
+        return 'Tires & Alignment';
+      case logistics:
+        return 'Logistics & Transport';
+      case fuel:
+        return 'Fuel (from Savings)';
+      case insurance:
+        return 'Insurance & Cover';
+      case inspection:
+        return 'Inspection / NTSA';
+      case carWash:
+        return 'Car Wash & Cleaning';
+      case parkingTolls:
+        return 'Parking, Tolls & Permits';
+      case other:
+      default:
+        return 'Other Car Expense';
+    }
+  }
+}
+
+/// Standalone cash-savings entry (Money In or Money Out) scoped to a vehicle.
+/// Intentionally has NO `expenseId` or `refType` link to main `vault.expenses`
+/// so vehicle savings cash and expenses paid from it never affect Dashboard,
+/// P&L, Reports, or main business accounts.
+class VehicleSavingsEntry {
+  const VehicleSavingsEntry({
+    required this.id,
+    required this.vehicleId,
+    required this.date,
+    required this.type,
+    required this.category,
+    required this.amount,
+    this.vendorOrSource = '',
+    this.notes = '',
+    this.createdAt,
+    this.updatedAt,
+    this.deletedAt,
+  });
+
+  final String id;
+  final String vehicleId;
+  final String date;
+  final String type;
+  final String category;
+  final double amount;
+  final String vendorOrSource;
+  final String notes;
+  final String? createdAt;
+  final String? updatedAt;
+  final String? deletedAt;
+
+  bool get isDeleted => deletedAt != null && deletedAt!.trim().isNotEmpty;
+  bool get isDeposit => type == VehicleSavingsType.deposit;
+  bool get isExpense => type != VehicleSavingsType.deposit;
+
+  factory VehicleSavingsEntry.fromJson(Map<String, dynamic> json) {
+    String? optStr(Object? raw) {
+      final s = raw?.toString().trim();
+      return (s != null && s.isNotEmpty) ? s : null;
+    }
+
+    final rawType = (json['type'] ?? VehicleSavingsType.deposit).toString();
+    final normalizedType = rawType == VehicleSavingsType.expense
+        ? VehicleSavingsType.expense
+        : VehicleSavingsType.deposit;
+
+    return VehicleSavingsEntry(
+      id: (json['id'] ?? '').toString(),
+      vehicleId: (json['vehicleId'] ?? '').toString(),
+      date: (json['date'] ?? '').toString(),
+      type: normalizedType,
+      category: (json['category'] ??
+              (normalizedType == VehicleSavingsType.deposit
+                  ? VehicleSavingsCategory.cashSaved
+                  : VehicleSavingsCategory.garage))
+          .toString(),
+      amount: AppHelpers.parseDouble(json['amount']),
+      vendorOrSource: (json['vendorOrSource'] ?? '').toString(),
+      notes: (json['notes'] ?? '').toString(),
+      createdAt: optStr(json['createdAt']),
+      updatedAt: optStr(json['updatedAt']),
+      deletedAt: optStr(json['deletedAt']),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'vehicleId': vehicleId,
+      'date': date,
+      'type': type,
+      'category': category,
+      'amount': amount,
+      if (vendorOrSource.isNotEmpty) 'vendorOrSource': vendorOrSource,
+      if (notes.isNotEmpty) 'notes': notes,
+      if (createdAt != null) 'createdAt': createdAt,
+      if (updatedAt != null) 'updatedAt': updatedAt,
+      if (deletedAt != null) 'deletedAt': deletedAt,
+    };
+  }
+
+  VehicleSavingsEntry copyWith({
+    String? id,
+    String? vehicleId,
+    String? date,
+    String? type,
+    String? category,
+    double? amount,
+    String? vendorOrSource,
+    String? notes,
+    String? createdAt,
+    String? updatedAt,
+    String? deletedAt,
+    bool clearDeletedAt = false,
+  }) {
+    return VehicleSavingsEntry(
+      id: id ?? this.id,
+      vehicleId: vehicleId ?? this.vehicleId,
+      date: date ?? this.date,
+      type: type ?? this.type,
+      category: category ?? this.category,
+      amount: amount ?? this.amount,
+      vendorOrSource: vendorOrSource ?? this.vendorOrSource,
+      notes: notes ?? this.notes,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
+    );
+  }
+}
+
